@@ -34,19 +34,14 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         player.addListener(object : androidx.media3.common.Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (!MultiRoomAudioManager.hasConnectedReceivers()) return
-                if (MultiRoomAudioManager.role.value == MultiRoomRole.HOTSPOT_RECEIVER &&
-                    !MultiRoomAudioManager.hasConnectedReceivers()
-                ) return
-                if (QuranAudioPlayer.isExternalAutoBroadcastSuppressed()) return
-                if (player.mediaItemCount == 0) return
-                val posMs = player.currentPosition.coerceAtLeast(0L)
-                if (playWhenReady) {
-                    MultiRoomAudioManager.broadcastResumeIfPrimary(posMs)
-                } else {
-                    MultiRoomAudioManager.broadcastPauseIfPrimary(posMs)
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == androidx.media3.common.Player.STATE_READY) {
+                    QuranAudioPlayer.onPlayerReadyFromService(player)
                 }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                QuranAudioPlayer.handleExternalPlayWhenReadyChanged(player, playWhenReady, reason)
             }
 
             override fun onPositionDiscontinuity(
@@ -57,6 +52,10 @@ class PlaybackService : MediaSessionService() {
                 if (reason != androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK) return
                 if (!MultiRoomAudioManager.hasConnectedReceivers()) return
                 if (QuranAudioPlayer.isExternalAutoBroadcastSuppressed()) return
+                if (QuranAudioPlayer.isSchedulingStart()) return
+                if (player.playbackState == androidx.media3.common.Player.STATE_IDLE ||
+                    player.playbackState == androidx.media3.common.Player.STATE_ENDED
+                ) return
                 val posMs = newPosition.positionMs.coerceAtLeast(0L)
                 MultiRoomAudioManager.broadcastSeekIfPrimary(posMs, player.playWhenReady)
             }

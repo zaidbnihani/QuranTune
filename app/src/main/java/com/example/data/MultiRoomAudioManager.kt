@@ -39,6 +39,7 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 enum class MultiRoomRole {
@@ -189,9 +190,25 @@ object MultiRoomAudioManager {
     private var pendingFirebaseRequesterId: String? = null
     private val processedSignalIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
+    // Monotonic control sequence to prevent stale PAUSE_SYNC / SYNC_TICK from overriding a newer RESUME/PLAY
+    private val primaryControlSeq = AtomicLong(0L)
+
+    fun nextControlSeq(): Long {
+        return primaryControlSeq.updateAndGet { prev ->
+            val now = System.currentTimeMillis()
+            if (now > prev) now else prev + 1L
+        }
+    }
+
+    fun currentControlSeq(): Long = primaryControlSeq.get()
+
     // Receiver-side last known sync metadata from Primary
     @Volatile
     private var receiverClockOffsetMs: Long = 0L
+    @Volatile
+    private var receiverLastControlSeq: Long = 0L
+    @Volatile
+    private var receiverLastPlayOrResumeAtMs: Long = 0L
     @Volatile
     private var receiverVolumeTrim: Float = 1.0f
     @Volatile
@@ -268,6 +285,35 @@ object MultiRoomAudioManager {
         if (clampedMaster <= 0.001f) return 0
         val target = kotlin.math.round(clampedMaster * clampedTrim * maxStreamVolume).toInt()
         return target.coerceIn(0, maxStreamVolume)
+    }
+
+    /**
+     * Pure ordering guard for incoming Multi-Room playback control commands.
+     * Drops stale out-of-order commands (e.g. a delayed PAUSE_SYNC or pre-resume SYNC_TICK)
+     * so they can never re-pause audio right after a newer PLAY_SYNC / RESUME_SYNC.
+     */
+    fun shouldAcceptControlMessage(
+        msgType: String,
+        incomingSeq: Long,
+        lastControlSeq: Long,
+        lastPlayOrResumeAtMs: Long,
+        isTickPlaying: Boolean,
+        nowMs: Long
+    ): Boolean {
+        if (incomingSeq > 0L && incomingSeq < lastControlSeq) {
+            return false
+        }
+        if (msgType == "SYNC_TICK") {
+            if (!isTickPlaying && (nowMs - lastPlayOrResumeAtMs) < 2200L && incomingSeq <= lastControlSeq) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun resetReceiverSyncTracking() {
+        receiverLastControlSeq = 0L
+        receiverLastPlayOrResumeAtMs = 0L
     }
 
     private fun getSavedVolumeTrim(context: Context, nodeId: String): Float {
@@ -470,6 +516,7 @@ object MultiRoomAudioManager {
             lanSession.isApproved = true
             receiverPrimarySession?.close()
             receiverPrimarySession = lanSession
+            resetReceiverSyncTracking()
             val ack = JSONObject().apply {
                 put("type", "PAIR_ACCEPTED")
                 put("nodeId", myNodeId)
@@ -527,6 +574,7 @@ object MultiRoomAudioManager {
             }
         }
         receiverPrimarySession = null
+        resetReceiverSyncTracking()
         _connectedPrimaryName.value = null
         _receiverLatencyMs.value = null
         _lastSyncLabel.value = null
@@ -640,7 +688,7 @@ object MultiRoomAudioManager {
                     }
                     "STOP_SYNC" -> {
                         if (session?.isApproved == true) {
-                            handleRemoteStopSync()
+                            handleRemoteStopSync(json)
                         }
                     }
                     "DISCONNECT" -> {
@@ -653,6 +701,7 @@ object MultiRoomAudioManager {
         } finally {
             if (receiverPrimarySession === session) {
                 receiverPrimarySession = null
+                resetReceiverSyncTracking()
                 _connectedPrimaryName.value = null
                 _receiverLatencyMs.value = null
             }
@@ -665,13 +714,22 @@ object MultiRoomAudioManager {
     }
 
     private fun handleRemotePlaySync(context: Context, json: JSONObject) {
+        val seq = json.optLong("controlSeq", 0L)
+        val now = System.currentTimeMillis()
+        if (!shouldAcceptControlMessage("PLAY_SYNC", seq, receiverLastControlSeq, receiverLastPlayOrResumeAtMs, true, now)) {
+            Log.d(TAG, "Dropped stale PLAY_SYNC seq=$seq < last=$receiverLastControlSeq")
+            return
+        }
+        if (seq > receiverLastControlSeq) receiverLastControlSeq = seq
+        receiverLastPlayOrResumeAtMs = now
+
         val reciterId = json.optString("reciterId").ifBlank { null }
         val surahNumber = json.optString("surahNumber")
         val title = json.optString("title").ifBlank { null }
         val cardId = json.optString("cardId").ifBlank { null }
         val youtubeUrl = json.optString("youtubeUrl").ifBlank { null }
         val directUrl = json.optString("directUrl").ifBlank { null }
-        val startAtPrimaryMs = json.optLong("startAtPrimaryMs", System.currentTimeMillis())
+        val startAtPrimaryMs = json.optLong("startAtPrimaryMs", now)
         val initialPosMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
         val offsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
         val latencyOffset = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
@@ -708,25 +766,58 @@ object MultiRoomAudioManager {
     }
 
     private fun handleRemotePauseSync(json: JSONObject) {
+        val seq = json.optLong("controlSeq", 0L)
+        val now = System.currentTimeMillis()
+        if (!shouldAcceptControlMessage("PAUSE_SYNC", seq, receiverLastControlSeq, receiverLastPlayOrResumeAtMs, false, now)) {
+            Log.d(TAG, "Dropped stale PAUSE_SYNC seq=$seq < last=$receiverLastControlSeq")
+            return
+        }
+        if (seq > receiverLastControlSeq) receiverLastControlSeq = seq
         val posMs = json.optLong("positionMs", -1L)
         QuranAudioPlayer.pauseAudio(fromMultiRoom = true, seekToMs = if (posMs >= 0L) posMs else null)
     }
 
     private fun handleRemoteResumeSync(json: JSONObject) {
+        val seq = json.optLong("controlSeq", 0L)
+        val now = System.currentTimeMillis()
+        if (!shouldAcceptControlMessage("RESUME_SYNC", seq, receiverLastControlSeq, receiverLastPlayOrResumeAtMs, true, now)) {
+            Log.d(TAG, "Dropped stale RESUME_SYNC seq=$seq < last=$receiverLastControlSeq")
+            return
+        }
+        if (seq > receiverLastControlSeq) receiverLastControlSeq = seq
+        receiverLastPlayOrResumeAtMs = now
         val posMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
-        val startAtPrimaryMs = json.optLong("startAtPrimaryMs", System.currentTimeMillis())
+        val startAtPrimaryMs = json.optLong("startAtPrimaryMs", now)
         val offsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
         val latencyOffset = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
         receiverClockOffsetMs = offsetMs
         receiverLatencyOffsetMs = latencyOffset
         val localTargetStartMs = startAtPrimaryMs + offsetMs + latencyOffset
-        QuranAudioPlayer.resumeScheduledFromMultiRoom(posMs, localTargetStartMs)
+        val ctx = appContext
+        QuranAudioPlayer.resumeScheduledFromMultiRoom(
+            positionMs = posMs,
+            startAtEpochMs = localTargetStartMs,
+            fallbackContext = ctx,
+            reciterId = receiverLastCardReciter,
+            surahNumber = receiverLastCardSurah,
+            title = receiverLastCardTitle,
+            cardId = receiverLastCardId,
+            directUrl = receiverLastDirectUrl
+        )
     }
 
     private fun handleRemoteSeekSync(json: JSONObject) {
-        val posMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
+        val seq = json.optLong("controlSeq", 0L)
         val isPlaying = json.optBoolean("isPlaying", true)
-        val startAtPrimaryMs = json.optLong("startAtPrimaryMs", System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        if (!shouldAcceptControlMessage("SEEK_SYNC", seq, receiverLastControlSeq, receiverLastPlayOrResumeAtMs, isPlaying, now)) {
+            Log.d(TAG, "Dropped stale SEEK_SYNC seq=$seq < last=$receiverLastControlSeq")
+            return
+        }
+        if (seq > receiverLastControlSeq) receiverLastControlSeq = seq
+        if (isPlaying) receiverLastPlayOrResumeAtMs = now
+        val posMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
+        val startAtPrimaryMs = json.optLong("startAtPrimaryMs", now)
         val offsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
         val latencyOffset = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
         receiverClockOffsetMs = offsetMs
@@ -752,9 +843,19 @@ object MultiRoomAudioManager {
     }
 
     private fun handleRemoteSyncTick(context: Context, json: JSONObject) {
+        val seq = json.optLong("controlSeq", 0L)
         val isPlaying = json.optBoolean("isPlaying", false)
+        val now = System.currentTimeMillis()
+        if (!shouldAcceptControlMessage("SYNC_TICK", seq, receiverLastControlSeq, receiverLastPlayOrResumeAtMs, isPlaying, now)) {
+            Log.d(TAG, "Dropped stale SYNC_TICK seq=$seq isPlaying=$isPlaying last=$receiverLastControlSeq")
+            return
+        }
+        if (seq > receiverLastControlSeq) {
+            receiverLastControlSeq = seq
+            if (isPlaying) receiverLastPlayOrResumeAtMs = now
+        }
         val primaryPosMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
-        val primaryEpochMs = json.optLong("primaryEpochMs", System.currentTimeMillis())
+        val primaryEpochMs = json.optLong("primaryEpochMs", now)
         val offsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
         val latencyOffset = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
         receiverClockOffsetMs = offsetMs
@@ -773,7 +874,7 @@ object MultiRoomAudioManager {
         val cardId = json.optString("cardId").ifBlank { receiverLastCardId }
         val directUrl = json.optString("directUrl").ifBlank { receiverLastDirectUrl }
 
-        val expectedPrimaryNowMs = System.currentTimeMillis() - offsetMs - latencyOffset
+        val expectedPrimaryNowMs = now - offsetMs - latencyOffset
         val elapsedSinceSample = (expectedPrimaryNowMs - primaryEpochMs).coerceIn(0L, 4000L)
         val expectedPosMs = primaryPosMs + if (isPlaying) elapsedSinceSample else 0L
 
@@ -789,7 +890,14 @@ object MultiRoomAudioManager {
         )
     }
 
-    private fun handleRemoteStopSync() {
+    private fun handleRemoteStopSync(json: JSONObject) {
+        val seq = json.optLong("controlSeq", 0L)
+        val now = System.currentTimeMillis()
+        if (!shouldAcceptControlMessage("STOP_SYNC", seq, receiverLastControlSeq, receiverLastPlayOrResumeAtMs, false, now)) {
+            Log.d(TAG, "Dropped stale STOP_SYNC seq=$seq < last=$receiverLastControlSeq")
+            return
+        }
+        if (seq > receiverLastControlSeq) receiverLastControlSeq = seq
         _lastSyncLabel.value = "متوقف"
         receiverLastCardSurah = null
         receiverLastDirectUrl = null
@@ -1067,6 +1175,7 @@ object MultiRoomAudioManager {
         primaryLastCardId = cardId
         primaryLastDirectUrl = directUrl
 
+        val seq = nextControlSeq()
         val maxRtt = receivers.maxOfOrNull { it.rttMs.coerceAtLeast(0L) } ?: 0L
         val hasInternetOnly = receivers.any { !it.isLocalLan }
         val leadTimeMs = computeScheduledLeadTimeMs(maxRtt, hasInternetOnly)
@@ -1078,6 +1187,7 @@ object MultiRoomAudioManager {
             scope.launch {
                 val payload = JSONObject().apply {
                     put("msgId", UUID.randomUUID().toString())
+                    put("controlSeq", seq)
                     put("type", "PLAY_SYNC")
                     put("reciterId", reciterId ?: "")
                     put("surahNumber", surahNumber)
@@ -1102,10 +1212,12 @@ object MultiRoomAudioManager {
     fun broadcastPauseIfPrimary(positionMs: Long) {
         val receivers = _connectedReceivers.value
         if (receivers.isEmpty()) return
+        val seq = nextControlSeq()
         receivers.forEach { rx ->
             scope.launch {
                 val payload = JSONObject().apply {
                     put("msgId", UUID.randomUUID().toString())
+                    put("controlSeq", seq)
                     put("type", "PAUSE_SYNC")
                     put("positionMs", positionMs.coerceAtLeast(0L))
                     put("ts", System.currentTimeMillis())
@@ -1118,6 +1230,7 @@ object MultiRoomAudioManager {
     fun broadcastResumeIfPrimary(positionMs: Long): Long? {
         val receivers = _connectedReceivers.value
         if (receivers.isEmpty()) return null
+        val seq = nextControlSeq()
         val maxRtt = receivers.maxOfOrNull { it.rttMs.coerceAtLeast(0L) } ?: 0L
         val hasInternetOnly = receivers.any { !it.isLocalLan }
         val leadTimeMs = computeScheduledLeadTimeMs(maxRtt, hasInternetOnly)
@@ -1126,6 +1239,7 @@ object MultiRoomAudioManager {
             scope.launch {
                 val payload = JSONObject().apply {
                     put("msgId", UUID.randomUUID().toString())
+                    put("controlSeq", seq)
                     put("type", "RESUME_SYNC")
                     put("positionMs", positionMs.coerceAtLeast(0L))
                     put("startAtPrimaryMs", startAtPrimaryMs)
@@ -1142,6 +1256,7 @@ object MultiRoomAudioManager {
     fun broadcastSeekIfPrimary(positionMs: Long, isPlaying: Boolean): Long? {
         val receivers = _connectedReceivers.value
         if (receivers.isEmpty()) return null
+        val seq = nextControlSeq()
         val maxRtt = receivers.maxOfOrNull { it.rttMs.coerceAtLeast(0L) } ?: 0L
         val hasInternetOnly = receivers.any { !it.isLocalLan }
         val leadTimeMs = if (isPlaying) computeScheduledLeadTimeMs(maxRtt, hasInternetOnly) else 0L
@@ -1150,6 +1265,7 @@ object MultiRoomAudioManager {
             scope.launch {
                 val payload = JSONObject().apply {
                     put("msgId", UUID.randomUUID().toString())
+                    put("controlSeq", seq)
                     put("type", "SEEK_SYNC")
                     put("positionMs", positionMs.coerceAtLeast(0L))
                     put("isPlaying", isPlaying)
@@ -1189,6 +1305,7 @@ object MultiRoomAudioManager {
     fun broadcastStopIfPrimary() {
         val receivers = _connectedReceivers.value
         if (receivers.isEmpty()) return
+        val seq = nextControlSeq()
         primaryLastSurah = null
         primaryLastDirectUrl = null
         _lastSyncLabel.value = "متوقف"
@@ -1196,6 +1313,7 @@ object MultiRoomAudioManager {
             scope.launch {
                 val payload = JSONObject().apply {
                     put("msgId", UUID.randomUUID().toString())
+                    put("controlSeq", seq)
                     put("type", "STOP_SYNC")
                     put("ts", System.currentTimeMillis())
                 }
@@ -1232,13 +1350,16 @@ object MultiRoomAudioManager {
     fun syncCurrentPlaybackStateToNode(nodeId: String) {
         val rx = _connectedReceivers.value.firstOrNull { it.nodeId == nodeId } ?: return
         val surah = primaryLastSurah ?: return
-        QuranAudioPlayer.getSyncSnapshot { isPlaying, posMs, _ ->
+        QuranAudioPlayer.getSyncTickSnapshot { isPlaying, isBufferingForPlay, posMs, _ ->
+            if (isBufferingForPlay) return@getSyncTickSnapshot
+            val seq = nextControlSeq()
             val maxRtt = rx.rttMs.coerceAtLeast(0L)
             val leadTimeMs = if (isPlaying) computeScheduledLeadTimeMs(maxRtt, !rx.isLocalLan) else 0L
             val startAtPrimaryMs = System.currentTimeMillis() + leadTimeMs
             scope.launch {
                 val payload = JSONObject().apply {
                     put("msgId", UUID.randomUUID().toString())
+                    put("controlSeq", seq)
                     put("type", if (isPlaying) "PLAY_SYNC" else "PAUSE_SYNC")
                     put("reciterId", primaryLastReciter ?: "")
                     put("surahNumber", surah)
@@ -1624,7 +1745,7 @@ object MultiRoomAudioManager {
                         handleRemoteSyncTick(context, json)
                     }
                     "STOP_SYNC" -> if (_isHotspotActive.value) {
-                        handleRemoteStopSync()
+                        handleRemoteStopSync(json)
                     }
                     "DISCONNECT" -> {
                         val reqId = json.optString("requesterId")
@@ -1680,7 +1801,12 @@ object MultiRoomAudioManager {
                 val receivers = _connectedReceivers.value
                 if (receivers.isEmpty()) continue
                 val surah = primaryLastSurah ?: continue
-                QuranAudioPlayer.getSyncSnapshot { isPlaying, posMs, _ ->
+                if (QuranAudioPlayer.isSchedulingStart()) continue
+                val seqBeforeSnapshot = currentControlSeq()
+                QuranAudioPlayer.getSyncTickSnapshot { isPlaying, isBufferingForPlay, posMs, _ ->
+                    // Never broadcast a stale position or false pause while buffering or waiting on scheduled start
+                    if (isBufferingForPlay || QuranAudioPlayer.isSchedulingStart()) return@getSyncTickSnapshot
+                    if (currentControlSeq() != seqBeforeSnapshot) return@getSyncTickSnapshot
                     val primaryEpochMs = System.currentTimeMillis()
                     val volRatio = _masterVolumeRatio.value
                     receivers.forEach { rx ->
@@ -1688,6 +1814,7 @@ object MultiRoomAudioManager {
                         scope.launch {
                             val payload = JSONObject().apply {
                                 put("type", "SYNC_TICK")
+                                put("controlSeq", seqBeforeSnapshot)
                                 put("isPlaying", isPlaying)
                                 put("positionMs", posMs)
                                 put("primaryEpochMs", primaryEpochMs)

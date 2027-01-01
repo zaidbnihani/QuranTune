@@ -3,6 +3,7 @@ package com.example
 import com.example.data.DriftAction
 import com.example.data.MultiRoomAudioManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -76,5 +77,71 @@ class MultiRoomAudioSyncTest {
         assertEquals(12, MultiRoomAudioManager.computeReceiverStreamVolume(0.5f, 1.6f, 15))
         assertEquals(4, MultiRoomAudioManager.computeReceiverStreamVolume(0.5f, 0.5f, 15))
         assertEquals(15, MultiRoomAudioManager.computeReceiverStreamVolume(1.0f, 1.8f, 15))
+    }
+
+    @Test
+    fun controlOrdering_dropsStalePauseAndBufferingTickButAllowsNewerPause() {
+        val resumeSeq = 2000L
+        val resumeTime = 10_000L
+
+        // Delayed PAUSE_SYNC from before RESUME_SYNC must be dropped
+        assertFalse(
+            MultiRoomAudioManager.shouldAcceptControlMessage(
+                msgType = "PAUSE_SYNC",
+                incomingSeq = 1999L,
+                lastControlSeq = resumeSeq,
+                lastPlayOrResumeAtMs = resumeTime,
+                isTickPlaying = false,
+                nowMs = resumeTime + 400L
+            )
+        )
+
+        // Same-sequence non-playing SYNC_TICK within grace window (e.g. Primary buffering) must be dropped
+        assertFalse(
+            MultiRoomAudioManager.shouldAcceptControlMessage(
+                msgType = "SYNC_TICK",
+                incomingSeq = resumeSeq,
+                lastControlSeq = resumeSeq,
+                lastPlayOrResumeAtMs = resumeTime,
+                isTickPlaying = false,
+                nowMs = resumeTime + 900L
+            )
+        )
+
+        // Genuine newer PAUSE_SYNC immediately after resume must be accepted
+        assertTrue(
+            MultiRoomAudioManager.shouldAcceptControlMessage(
+                msgType = "PAUSE_SYNC",
+                incomingSeq = 2001L,
+                lastControlSeq = resumeSeq,
+                lastPlayOrResumeAtMs = resumeTime,
+                isTickPlaying = false,
+                nowMs = resumeTime + 200L
+            )
+        )
+
+        // Genuine newer non-playing SYNC_TICK (even within grace window) recovers a dropped pause packet
+        assertTrue(
+            MultiRoomAudioManager.shouldAcceptControlMessage(
+                msgType = "SYNC_TICK",
+                incomingSeq = 2002L,
+                lastControlSeq = resumeSeq,
+                lastPlayOrResumeAtMs = resumeTime,
+                isTickPlaying = false,
+                nowMs = resumeTime + 500L
+            )
+        )
+
+        // Playing SYNC_TICK matching current seq is accepted for drift correction
+        assertTrue(
+            MultiRoomAudioManager.shouldAcceptControlMessage(
+                msgType = "SYNC_TICK",
+                incomingSeq = resumeSeq,
+                lastControlSeq = resumeSeq,
+                lastPlayOrResumeAtMs = resumeTime,
+                isTickPlaying = true,
+                nowMs = resumeTime + 1200L
+            )
+        )
     }
 }
