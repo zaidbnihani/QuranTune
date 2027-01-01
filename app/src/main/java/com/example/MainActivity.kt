@@ -971,64 +971,6 @@ fun QuranAppDashboard(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Subtle active Multi-Room status pill (only visible while Hotspot or multi-room sync is active)
-                if (isHotspotModeActive || connectedMultiRoomReceivers.isNotEmpty()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                if (isHotspotModeActive) {
-                                    showHotspotReceiverScreen = true
-                                } else {
-                                    showConnectHotspotScreen = true
-                                }
-                            },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFF0E3E26).copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, Color(0xFF81C784).copy(alpha = 0.7f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = if (isHotspotModeActive) Icons.Default.WifiTethering else Icons.Default.Speaker,
-                                    contentDescription = null,
-                                    tint = Color(0xFF81C784),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (isHotspotModeActive) {
-                                        connectedPrimaryName?.let { "نقطة اتصال متصلة بـ $it" }
-                                            ?: "وضع نقطة الاتصال مفعّل (جاهز للربط)"
-                                    } else {
-                                        "مزامنة الصوت نشطة مع ${connectedMultiRoomReceivers.size} جهاز"
-                                    },
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFC8E6C9),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Text(
-                                text = "إدارة",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFFDF7A)
-                            )
-                        }
-                    }
-                }
-
 
 
                 // WIDE full-width section style list ("أقسام عريضة مرتبة") with static rendering
