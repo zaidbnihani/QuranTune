@@ -207,11 +207,12 @@ fun HotspotNodeFullScreen(
                     .widthIn(max = 600.dp)
                     .align(Alignment.TopCenter)
             ) {
+                Spacer(modifier = Modifier.height(42.dp))
                 // Full-screen Top Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -259,14 +260,7 @@ fun HotspotNodeFullScreen(
                 ) {
                     // 1. Incoming approval prompt
                     item(key = "incoming_req") {
-                        AnimatedVisibility(
-                            visible = incomingRequest != null,
-                            enter = fadeIn(tween(240)) + scaleIn(
-                                initialScale = 0.94f,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
-                            ),
-                            exit = fadeOut(tween(180)) + shrinkVertically()
-                        ) {
+                        if (incomingRequest != null) {
                             incomingRequest?.let { req ->
                                 Surface(
                                     modifier = Modifier
@@ -340,15 +334,11 @@ fun HotspotNodeFullScreen(
 
                     // 2. Main Hotspot Status & Power Card
                     item(key = "hotspot_status_card") {
-                        val borderColor by animateColorAsState(
-                            targetValue = when {
-                                connectedPrimaryName != null -> Color(0xFF66BB6A)
-                                isHotspotActive -> Color(0xFFD4AF37)
-                                else -> Color.White.copy(alpha = 0.2f)
-                            },
-                            animationSpec = tween(280),
-                            label = "hotspot_border"
-                        )
+                        val borderColor = when {
+                            connectedPrimaryName != null -> Color(0xFF66BB6A)
+                            isHotspotActive -> Color(0xFFD4AF37)
+                            else -> Color.White.copy(alpha = 0.2f)
+                        }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(20.dp),
@@ -400,22 +390,16 @@ fun HotspotNodeFullScreen(
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        AnimatedContent(
-                                            targetState = when {
+                                        Text(
+                                            text = when {
                                                 connectedPrimaryName != null -> "متصل بـ $connectedPrimaryName"
                                                 isHotspotActive -> "وضع نقطة الاتصال مفعّل"
                                                 else -> "وضع نقطة الاتصال متوقف"
                                             },
-                                            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-                                            label = "status_title"
-                                        ) { titleText ->
-                                            Text(
-                                                text = titleText,
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (connectedPrimaryName != null) Color(0xFF81C784) else Color.White
-                                            )
-                                        }
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (connectedPrimaryName != null) Color(0xFF81C784) else Color.White
+                                        )
                                         Text(
                                             text = when {
                                                 connectedPrimaryName != null -> {
@@ -548,7 +532,7 @@ fun HotspotNodeFullScreen(
                                         }
                                     }
                                 }
-                                AnimatedVisibility(visible = editingName, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                if (editingName) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -763,7 +747,7 @@ fun HotspotNodeFullScreen(
                         items(speakers, key = { it.address }) { speaker ->
                             BluetoothSpeakerRowCard(
                                 speaker = speaker,
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 onConnectClick = {
                                     BluetoothSpeakerHelper.connectToSpeaker(context, speaker) { _, msg ->
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -800,16 +784,8 @@ private fun BluetoothSpeakerRowCard(
     modifier: Modifier = Modifier,
     onConnectClick: () -> Unit
 ) {
-    val bgColor by animateColorAsState(
-        targetValue = if (speaker.isConnected) Color(0xFF0E3E26) else Color.White.copy(alpha = 0.06f),
-        animationSpec = tween(250),
-        label = "spk_bg"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (speaker.isConnected) Color(0xFF66BB6A) else Color.White.copy(alpha = 0.16f),
-        animationSpec = tween(250),
-        label = "spk_border"
-    )
+    val bgColor = if (speaker.isConnected) Color(0xFF0E3E26) else Color.White.copy(alpha = 0.06f)
+    val borderColor = if (speaker.isConnected) Color(0xFF66BB6A) else Color.White.copy(alpha = 0.16f)
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -948,10 +924,11 @@ fun ConnectToHotspotFullScreen(
                     .widthIn(max = 600.dp)
                     .align(Alignment.TopCenter)
             ) {
+                Spacer(modifier = Modifier.height(42.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -1072,7 +1049,7 @@ fun ConnectToHotspotFullScreen(
                         items(connectedReceivers, key = { "conn_${it.nodeId}" }) { rx ->
                             ConnectedReceiverCard(
                                 receiver = rx,
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 onDisconnect = { MultiRoomAudioManager.disconnectReceiver(rx.nodeId) }
                             )
                         }
@@ -1138,7 +1115,7 @@ fun ConnectToHotspotFullScreen(
                             DiscoveredNodeCard(
                                 node = node,
                                 isWaitingApproval = isPending,
-                                modifier = Modifier.animateItem(),
+                                modifier = Modifier,
                                 onConnectClick = {
                                     MultiRoomAudioManager.connectToNode(context, node)
                                 }
@@ -1175,7 +1152,7 @@ fun ConnectToHotspotFullScreen(
                                         tint = Color(0xFFD4AF37)
                                     )
                                 }
-                                AnimatedVisibility(visible = showManualIp, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                                if (showManualIp) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()

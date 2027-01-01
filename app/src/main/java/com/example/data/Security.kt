@@ -28,8 +28,8 @@ object Security {
             return false
         }
         if (signature.isNullOrEmpty()) {
-            Log.d(TAG, "Empty signature, allowing in development/testing mode")
-            return true
+            Log.w(TAG, "Empty purchase signature rejected in release mode")
+            return false
         }
 
         return try {

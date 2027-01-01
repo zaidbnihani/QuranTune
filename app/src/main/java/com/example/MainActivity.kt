@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -52,6 +53,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -733,13 +735,6 @@ fun QuranAppDashboard(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             floatingActionButton = {
-            val fabInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-            val fabPressed by fabInteraction.collectIsPressedAsState()
-            val fabScale by animateFloatAsState(
-                targetValue = if (fabPressed) 0.94f else 1f,
-                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
-                label = "fab_scale"
-            )
             FloatingActionButton(
                 onClick = {
                     selectedCardToEdit = null
@@ -749,17 +744,12 @@ fun QuranAppDashboard(
                         AdManager.openGreenChallengeDialog()
                     }
                 },
-                interactionSource = fabInteraction,
                 containerColor = Color(0xFFD4AF37),
                 contentColor = Color.Black,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .testTag("add_card_fab")
                     .padding(bottom = 16.dp, end = 16.dp)
-                    .graphicsLayer {
-                        scaleX = fabScale
-                        scaleY = fabScale
-                    }
                     .shadow(8.dp, RoundedCornerShape(16.dp))
             ) {
                 Row(
@@ -818,7 +808,7 @@ fun QuranAppDashboard(
             }
             
             // Spacer to push content down safely below the camera and status bar
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.height(44.dp))
             
             Column(
                 modifier = Modifier
@@ -977,11 +967,7 @@ fun QuranAppDashboard(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Subtle active Multi-Room status pill (only visible while Hotspot or multi-room sync is active)
-                AnimatedVisibility(
-                    visible = isHotspotModeActive || connectedMultiRoomReceivers.isNotEmpty(),
-                    enter = fadeIn(tween(260)) + expandVertically(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)),
-                    exit = fadeOut(tween(200)) + shrinkVertically()
-                ) {
+                if (isHotspotModeActive || connectedMultiRoomReceivers.isNotEmpty()) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1133,16 +1119,8 @@ fun QuranAppDashboard(
                                 val isCurrentlyDragged = draggedItemIndex == index
                                 val translationY = if (isCurrentlyDragged) dragOffset else 0f
                                 
-                                val animatedScale by animateFloatAsState(
-                                    targetValue = if (isCurrentlyDragged) 1.05f else 1f,
-                                    animationSpec = tween(durationMillis = 150),
-                                    label = "scale"
-                                )
-                                val animatedElevation by animateDpAsState(
-                                    targetValue = if (isCurrentlyDragged) 14.dp else 0.dp,
-                                    animationSpec = tween(durationMillis = 150),
-                                    label = "elevation"
-                                )
+                                val animatedScale = if (isCurrentlyDragged) 1.04f else 1f
+                                val animatedElevation = if (isCurrentlyDragged) 14.dp else 0.dp
                                 
                                 val itemHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { 86.dp.toPx() }
 
@@ -1158,14 +1136,6 @@ fun QuranAppDashboard(
                                         showActionMenuDialog = true
                                     },
                                     modifier = Modifier
-                                        .animateItem(
-                                            fadeInSpec = tween(260),
-                                            fadeOutSpec = tween(180),
-                                            placementSpec = spring(
-                                                dampingRatio = 0.78f,
-                                                stiffness = Spring.StiffnessMediumLow
-                                            )
-                                        )
                                         .graphicsLayer {
                                             this.translationY = translationY
                                             this.scaleX = animatedScale
@@ -1249,499 +1219,7 @@ fun QuranAppDashboard(
     )
     AdLoadingOverlay()
 
-    if (showSettingsDialog) {
-        Dialog(
-            onDismissRequest = { showSettingsDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            ImmersiveDialogEffect()
-            var dialogEntered by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) { dialogEntered = true }
-            val dialogScale by animateFloatAsState(
-                targetValue = if (dialogEntered) 1f else 0.92f,
-                animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
-                label = "settings_scale"
-            )
-            val dialogAlpha by animateFloatAsState(
-                targetValue = if (dialogEntered) 1f else 0f,
-                animationSpec = tween(220),
-                label = "settings_alpha"
-            )
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth(0.90f)
-                            .widthIn(max = 420.dp)
-                            .padding(vertical = 12.dp)
-                            .graphicsLayer {
-                                scaleX = dialogScale
-                                scaleY = dialogScale
-                                alpha = dialogAlpha
-                            }
-                            .border(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.5f), RoundedCornerShape(24.dp)),
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color(0xFF0A2E1C).copy(alpha = 0.98f)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            // Header
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Settings,
-                                        contentDescription = null,
-                                        tint = Color(0xFFD4AF37),
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "الإعدادات",
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFD4AF37)
-                                    )
-                                }
-                                IconButton(onClick = { showSettingsDialog = false }) {
-                                    Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color.White)
-                                }
-                            }
 
-                            Text(
-                                text = "يمكنك تصدير نسختك من البطاقات والإعدادات في ملف وحفظه، أو استعادة نسخة سابقة في أي وقت:",
-                                fontSize = 13.sp,
-                                color = Color.White.copy(alpha = 0.85f),
-                                lineHeight = 20.sp
-                            )
-
-                            // Multi-Room Synchronized Audio Controls
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color(0xFF072315),
-                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.55f))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text(
-                                        text = "بث القرآن في كل الغرف (بدون تأخير)",
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFFDF7A)
-                                    )
-                                    Button(
-                                        onClick = {
-                                            showSettingsDialog = false
-                                            showHotspotReceiverScreen = true
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("hotspot_receiver_button"),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFD4AF37).copy(alpha = 0.22f),
-                                            contentColor = Color(0xFFFFDF7A)
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.65f))
-                                    ) {
-                                        Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFFD4AF37))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("تحويل هذا الجهاز إلى نقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                    }
-                                    Button(
-                                        onClick = {
-                                            showSettingsDialog = false
-                                            showConnectHotspotScreen = true
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("hotspot_connect_button"),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFF2E7D32).copy(alpha = 0.35f),
-                                            contentColor = Color(0xFFC8E6C9)
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, Color(0xFF81C784).copy(alpha = 0.7f))
-                                    ) {
-                                        Icon(Icons.Default.Speaker, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFF81C784))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("توصيل بنقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                                    }
-                                }
-                            }
-
-                            // 1. Export Button (إصدار وتصدير النسخة)
-                            Button(
-                                onClick = {
-                                    showSettingsDialog = false
-                                    if (activity != null) {
-                                        AdManager.showAdForFeature(activity, "النسخ الاحتياطي") {
-                                            createDocumentLauncher.launch("quran_cards_backup.json")
-                                        }
-                                    } else {
-                                        createDocumentLauncher.launch("quran_cards_backup.json")
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFD4AF37).copy(alpha = 0.22f),
-                                    contentColor = Color(0xFFD4AF37)
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.6f))
-                            ) {
-                                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFFD4AF37))
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("تصدير وإصدار النسخة الكاملة", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-
-                            // 2. Import Button (استعادة النسخة)
-                            Button(
-                                onClick = {
-                                    showSettingsDialog = false
-                                    if (activity != null) {
-                                        AdManager.showAdForFeature(activity, "استعادة النسخة") {
-                                            openDocumentLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
-                                        }
-                                    } else {
-                                        openDocumentLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White.copy(alpha = 0.12f),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.25f))
-                            ) {
-                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color.White)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("استعادة النسخة الاحتياطية", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-
-                            // 3. AI Support & Health Diagnostics Button
-                            Button(
-                                onClick = {
-                                    try {
-                                        val intent = android.content.Intent(
-                                            android.content.Intent.ACTION_VIEW,
-                                            android.net.Uri.parse("https://t.me/Gegeeggerhddhdhhdhbot")
-                                        )
-                                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        android.widget.Toast.makeText(context, "تعذر فتح الرابط: ${e.localizedMessage}", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White.copy(alpha = 0.08f),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
-                            ) {
-                                Icon(Icons.Default.SmartToy, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFFD4AF37))
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("خدمة العملاء والمساعدة (تليجرام)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-
-                            // 4. More Apps Button (المزيد من التطبيقات)
-                            Button(
-                                onClick = {
-                                    openMoreAppsInPlayStore(context)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("more_apps_button"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White.copy(alpha = 0.08f),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
-                            ) {
-                                Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFFD4AF37))
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text("المزيد من التطبيقات", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-
-                            // 5. Voluntary Support Me Card (ادعمني بمشاهدة إعلانات)
-                            val supportAdsWatched by AdManager.supportAdsWatchedCount.collectAsStateWithLifecycle()
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color(0xFF072315),
-                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.65f))
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Favorite,
-                                                contentDescription = "ادعمني",
-                                                tint = Color(0xFFD4AF37),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "ادعمني",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 15.sp,
-                                                color = Color(0xFFFFDF7A)
-                                            )
-                                        }
-                                        if (supportAdsWatched > 0) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFF2E7D32).copy(alpha = 0.35f),
-                                                border = BorderStroke(1.dp, Color(0xFF81C784))
-                                            ) {
-                                                Text(
-                                                    text = "شاهدت $supportAdsWatched إعلان ✓",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF81C784),
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Text(
-                                        text = "التطبيق خالٍ تماماً من الإعلانات الإجبارية. إذا أحببت دعم استمرار التطبيق وتطويره، يمكنك الضغط هنا لمشاهدة إعلانات طوعية وقتما تشاء.",
-                                        fontSize = 12.sp,
-                                        color = Color.White.copy(alpha = 0.8f),
-                                        lineHeight = 18.sp
-                                    )
-
-                                    Button(
-                                        onClick = {
-                                            if (activity != null) {
-                                                AdManager.watchSupportAd(activity)
-                                            } else {
-                                                Toast.makeText(context, "تعذر تشغيل الإعلان حالياً", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("support_me_ads_button"),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = Color(0xFFD4AF37),
-                                            contentColor = Color.Black
-                                        ),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Favorite,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = Color.Black
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        AnimatedContent(
-                                            targetState = if (supportAdsWatched > 0) "مشاهدة إعلان آخر لدعم التطبيق" else "ادعمني بمشاهدة إعلان",
-                                            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-                                            label = "support_btn_text"
-                                        ) { labelText ->
-                                            Text(
-                                                text = labelText,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.5.sp
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            // Google Play VIP Subscription & Promo Code Card
-                            val isBuildAdFree = AdManager.isBuildAdFree
-                            val isPromoActive by PromoCodeManager.isPromoActive.collectAsStateWithLifecycle()
-                            val promoRemainingMillis by PromoCodeManager.remainingMillis.collectAsStateWithLifecycle()
-                            val isAnyVipActive = isSubscribed || isBuildAdFree || isPromoActive
-
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isAnyVipActive) Color(0xFF072B19) else Color(0xFF0A2E1C),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isAnyVipActive) Color(0xFF81C784).copy(alpha = 0.5f)
-                                    else Color(0xFFD4AF37).copy(alpha = 0.45f)
-                                )
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isAnyVipActive) Icons.Default.CheckCircle else Icons.Default.Star,
-                                                contentDescription = null,
-                                                tint = if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFD4AF37),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Column {
-                                                Text(
-                                                    text = when {
-                                                        isSubscribed || isBuildAdFree -> "اشتراك VIP نشط"
-                                                        isPromoActive -> "إزالة الإعلانات بالكود"
-                                                        else -> "إزالة الإعلانات (VIP)"
-                                                    },
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 14.sp,
-                                                    color = if (isAnyVipActive) Color(0xFF81C784) else Color.White
-                                                )
-                                                Text(
-                                                    text = when {
-                                                        isSubscribed || isBuildAdFree -> "بدون إعلانات • بطاقات غير محدودة"
-                                                        isPromoActive -> "${PromoCodeManager.formatRemainingArabic(promoRemainingMillis)} • بدون إعلانات"
-                                                        else -> "اشتراك شهري أو تفعيل كود الإزالة"
-                                                    },
-                                                    fontSize = 11.sp,
-                                                    color = Color.White.copy(alpha = 0.72f)
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isAnyVipActive) Color(0xFF2E7D32).copy(alpha = 0.3f) else Color(0xFFD4AF37).copy(alpha = 0.2f),
-                                            border = BorderStroke(1.dp, if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFD4AF37).copy(alpha = 0.5f))
-                                        ) {
-                                            Text(
-                                                text = if (isAnyVipActive) "مفعّل ✓" else (subscriptionPrice ?: "2.50 د.أ / شهرياً"),
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.5.sp,
-                                                color = if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFFFDF7A),
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(12.dp))
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Button(
-                                            onClick = {
-                                                showSettingsDialog = false
-                                                showSubscriptionDialog = true
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp),
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = Color(0xFFD4AF37),
-                                                contentColor = Color.Black
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 8.dp)
-                                        ) {
-                                            Text(
-                                                text = if (isAnyVipActive) "التفاصيل" else "الاشتراك / إدخال كود",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp
-                                            )
-                                        }
-
-                                        OutlinedButton(
-                                            onClick = {
-                                                com.example.data.BillingManager.restorePurchases { _, msg ->
-                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(44.dp),
-                                            shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.5f)),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFE082)),
-                                            contentPadding = PaddingValues(horizontal = 8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Refresh,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp),
-                                                tint = Color(0xFFFFE082)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = "استعادة المشتريات",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            // Close Button
-                            Button(
-                                onClick = { showSettingsDialog = false },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White.copy(alpha = 0.06f),
-                                    contentColor = Color.White.copy(alpha = 0.8f)
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
-                            ) {
-                                Text("إغلاق", fontSize = 15.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     if (showAdminPinDialog) {
         AdminPinDialog(
@@ -1950,39 +1428,513 @@ fun QuranAppDashboard(
 }
 }
 }
-        // Full-screen smooth-animated Multi-Room Hotspot screens (NOT popups)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = showHotspotReceiverScreen,
-            modifier = Modifier.fillMaxSize().zIndex(50f),
-            enter = slideInHorizontally(
-                initialOffsetX = { -it / 3 },
-                animationSpec = tween(290)
-            ) + fadeIn(tween(240)),
-            exit = slideOutHorizontally(
-                targetOffsetX = { -it / 3 },
-                animationSpec = tween(240)
-            ) + fadeOut(tween(200))
-        ) {
-            HotspotNodeFullScreen(
-                onBack = { showHotspotReceiverScreen = false }
-            )
+        // Full-screen Settings page (NOT a popup) with instant open/close and safe top padding
+        if (showSettingsDialog) {
+            BackHandler { showSettingsDialog = false }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(45f)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF062516),
+                                    Color(0xFF041A0F),
+                                    Color(0xFF020E08)
+                                )
+                            )
+                        )
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp)
+                            .align(Alignment.TopCenter)
+                    ) {
+                        Spacer(modifier = Modifier.height(42.dp))
+                        // Top Header
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { showSettingsDialog = false },
+                                modifier = Modifier.testTag("settings_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "رجوع",
+                                    tint = Color(0xFFD4AF37)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "الإعدادات",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFD4AF37)
+                                )
+                                Text(
+                                    text = "البث المتزامن، النسخ الاحتياطي، الدعم، والاشتراك",
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.72f)
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Text(
+                                text = "يمكنك تصدير نسختك من البطاقات والإعدادات في ملف وحفظه، أو استعادة نسخة سابقة في أي وقت:",
+                                fontSize = 13.sp,
+                                color = Color.White.copy(alpha = 0.85f),
+                                lineHeight = 20.sp
+                            )
+
+                            // Multi-Room Synchronized Audio Controls
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF072315),
+                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.55f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "بث القرآن في كل الغرف (بدون تأخير)",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFFDF7A)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            showSettingsDialog = false
+                                            showHotspotReceiverScreen = true
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hotspot_receiver_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFD4AF37).copy(alpha = 0.22f),
+                                            contentColor = Color(0xFFFFDF7A)
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.65f))
+                                    ) {
+                                        Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFFD4AF37))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("تحويل هذا الجهاز إلى نقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            showSettingsDialog = false
+                                            showConnectHotspotScreen = true
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hotspot_connect_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF2E7D32).copy(alpha = 0.35f),
+                                            contentColor = Color(0xFFC8E6C9)
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF81C784).copy(alpha = 0.7f))
+                                    ) {
+                                        Icon(Icons.Default.Speaker, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFF81C784))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("توصيل بنقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    }
+                                }
+                            }
+
+                            // 1. Export Button (إصدار وتصدير النسخة)
+                            Button(
+                                onClick = {
+                                    showSettingsDialog = false
+                                    if (activity != null) {
+                                        AdManager.showAdForFeature(activity, "النسخ الاحتياطي") {
+                                            createDocumentLauncher.launch("quran_cards_backup.json")
+                                        }
+                                    } else {
+                                        createDocumentLauncher.launch("quran_cards_backup.json")
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFD4AF37).copy(alpha = 0.22f),
+                                    contentColor = Color(0xFFD4AF37)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.6f))
+                            ) {
+                                Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFFD4AF37))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("تصدير وإصدار النسخة الكاملة", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+
+                            // 2. Import Button (استعادة النسخة)
+                            Button(
+                                onClick = {
+                                    showSettingsDialog = false
+                                    if (activity != null) {
+                                        AdManager.showAdForFeature(activity, "استعادة النسخة") {
+                                            openDocumentLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+                                        }
+                                    } else {
+                                        openDocumentLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White.copy(alpha = 0.12f),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.25f))
+                            ) {
+                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color.White)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("استعادة النسخة الاحتياطية", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+
+                            // 3. AI Support & Health Diagnostics Button
+                            Button(
+                                onClick = {
+                                    try {
+                                        val intent = android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://t.me/Gegeeggerhddhdhhdhbot")
+                                        )
+                                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        android.widget.Toast.makeText(context, "تعذر فتح الرابط: ${e.localizedMessage}", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White.copy(alpha = 0.08f),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                            ) {
+                                Icon(Icons.Default.SmartToy, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFFD4AF37))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("خدمة العملاء والمساعدة (تليجرام)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+
+                            // 4. More Apps Button (المزيد من التطبيقات)
+                            Button(
+                                onClick = {
+                                    openMoreAppsInPlayStore(context)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("more_apps_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White.copy(alpha = 0.08f),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                            ) {
+                                Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFFD4AF37))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("المزيد من التطبيقات", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+
+                            // 5. Voluntary Support Me Card (ادعمني بمشاهدة إعلانات)
+                            val supportAdsWatched by AdManager.supportAdsWatchedCount.collectAsStateWithLifecycle()
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF072315),
+                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.65f))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Favorite,
+                                                contentDescription = "ادعمني",
+                                                tint = Color(0xFFD4AF37),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "ادعمني",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = Color(0xFFFFDF7A)
+                                            )
+                                        }
+                                        if (supportAdsWatched > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFF2E7D32).copy(alpha = 0.35f),
+                                                border = BorderStroke(1.dp, Color(0xFF81C784))
+                                            ) {
+                                                Text(
+                                                    text = "شاهدت $supportAdsWatched إعلان ✓",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF81C784),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Text(
+                                        text = "التطبيق خالٍ تماماً من الإعلانات الإجبارية. إذا أحببت دعم استمرار التطبيق وتطويره، يمكنك الضغط هنا لمشاهدة إعلانات طوعية وقتما تشاء.",
+                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        lineHeight = 18.sp
+                                    )
+
+                                    Button(
+                                        onClick = {
+                                            if (activity != null) {
+                                                AdManager.watchSupportAd(activity)
+                                            } else {
+                                                Toast.makeText(context, "تعذر تشغيل الإعلان حالياً", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("support_me_ads_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFD4AF37),
+                                            contentColor = Color.Black
+                                        ),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Favorite,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = Color.Black
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (supportAdsWatched > 0) "مشاهدة إعلان آخر لدعم التطبيق" else "ادعمني بمشاهدة إعلان",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Google Play VIP Subscription & Promo Code Card
+                            val isBuildAdFree = AdManager.isBuildAdFree
+                            val isPromoActive by PromoCodeManager.isPromoActive.collectAsStateWithLifecycle()
+                            val promoRemainingMillis by PromoCodeManager.remainingMillis.collectAsStateWithLifecycle()
+                            val isAnyVipActive = isSubscribed || isBuildAdFree || isPromoActive
+
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isAnyVipActive) Color(0xFF072B19) else Color(0xFF0A2E1C),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isAnyVipActive) Color(0xFF81C784).copy(alpha = 0.5f)
+                                    else Color(0xFFD4AF37).copy(alpha = 0.45f)
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isAnyVipActive) Icons.Default.CheckCircle else Icons.Default.Star,
+                                                contentDescription = null,
+                                                tint = if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFD4AF37),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column {
+                                                Text(
+                                                    text = when {
+                                                        isSubscribed || isBuildAdFree -> "اشتراك VIP نشط"
+                                                        isPromoActive -> "إزالة الإعلانات بالكود"
+                                                        else -> "إزالة الإعلانات (VIP)"
+                                                    },
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = if (isAnyVipActive) Color(0xFF81C784) else Color.White
+                                                )
+                                                Text(
+                                                    text = when {
+                                                        isSubscribed || isBuildAdFree -> "بدون إعلانات • بطاقات غير محدودة"
+                                                        isPromoActive -> "${PromoCodeManager.formatRemainingArabic(promoRemainingMillis)} • بدون إعلانات"
+                                                        else -> "اشتراك شهري أو تفعيل كود الإزالة"
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    color = Color.White.copy(alpha = 0.72f)
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isAnyVipActive) Color(0xFF2E7D32).copy(alpha = 0.3f) else Color(0xFFD4AF37).copy(alpha = 0.2f),
+                                            border = BorderStroke(1.dp, if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFD4AF37).copy(alpha = 0.5f))
+                                        ) {
+                                            Text(
+                                                text = if (isAnyVipActive) "مفعّل ✓" else (subscriptionPrice ?: "2.50 د.أ / شهرياً"),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.5.sp,
+                                                color = if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFFFDF7A),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                showSettingsDialog = false
+                                                showSubscriptionDialog = true
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFD4AF37),
+                                                contentColor = Color.Black
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isAnyVipActive) "التفاصيل" else "الاشتراك / إدخال كود",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                com.example.data.BillingManager.restorePurchases { _, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.5f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFE082)),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp),
+                                                tint = Color(0xFFFFE082)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "استعادة المشتريات",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Close Button
+                            Button(
+                                onClick = { showSettingsDialog = false },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White.copy(alpha = 0.06f),
+                                    contentColor = Color.White.copy(alpha = 0.85f)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+                            ) {
+                                Text("إغلاق", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+                    }
+                }
+            }
         }
 
-        androidx.compose.animation.AnimatedVisibility(
-            visible = showConnectHotspotScreen,
-            modifier = Modifier.fillMaxSize().zIndex(50f),
-            enter = slideInHorizontally(
-                initialOffsetX = { -it / 3 },
-                animationSpec = tween(290)
-            ) + fadeIn(tween(240)),
-            exit = slideOutHorizontally(
-                targetOffsetX = { -it / 3 },
-                animationSpec = tween(240)
-            ) + fadeOut(tween(200))
-        ) {
-            ConnectToHotspotFullScreen(
-                onBack = { showConnectHotspotScreen = false }
-            )
+        // Full-screen Multi-Room Hotspot screens (instant, NOT popups)
+        if (showHotspotReceiverScreen) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(50f)) {
+                HotspotNodeFullScreen(
+                    onBack = { showHotspotReceiverScreen = false }
+                )
+            }
+        }
+
+        if (showConnectHotspotScreen) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(50f)) {
+                ConnectToHotspotFullScreen(
+                    onBack = { showConnectHotspotScreen = false }
+                )
+            }
         }
 }
 }
@@ -1996,42 +1948,15 @@ fun QuranCardWideRowItem(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val isPressed by cardInteraction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.975f else 1f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
-        label = "card_press_scale"
-    )
-    val bgColor by animateColorAsState(
-        targetValue = if (isPlaying) Color(0x331B3D2A) else Color.Transparent,
-        animationSpec = tween(280),
-        label = "card_bg_color"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isPlaying) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.18f),
-        animationSpec = tween(280),
-        label = "card_border_color"
-    )
-    val borderWidth by animateDpAsState(
-        targetValue = if (isPlaying) 2.0.dp else 1.0.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "card_border_width"
-    )
-    val titleColor by animateColorAsState(
-        targetValue = if (isPlaying) Color(0xFFD4AF37) else Color.White,
-        animationSpec = tween(260),
-        label = "card_title_color"
-    )
+    val bgColor = if (isPlaying) Color(0x331B3D2A) else Color.Transparent
+    val borderColor = if (isPlaying) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.18f)
+    val borderWidth = if (isPlaying) 2.0.dp else 1.0.dp
+    val titleColor = if (isPlaying) Color(0xFFD4AF37) else Color.White
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(86.dp)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
             .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
             .border(
@@ -2039,8 +1964,6 @@ fun QuranCardWideRowItem(
                 shape = RoundedCornerShape(16.dp)
             )
             .combinedClickable(
-                interactionSource = cardInteraction,
-                indication = null,
                 onClick = onCardClick,
                 onLongClick = onLongClick
             )
@@ -2064,14 +1987,7 @@ fun QuranCardWideRowItem(
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 
-                AnimatedVisibility(
-                    visible = isPlaying,
-                    enter = fadeIn(tween(220)) + scaleIn(
-                        initialScale = 0.6f,
-                        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium)
-                    ),
-                    exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.6f)
-                ) {
+                if (isPlaying) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.VolumeUp,
