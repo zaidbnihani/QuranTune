@@ -480,6 +480,7 @@ object MultiRoomAudioManager {
         val title = json.optString("title").ifBlank { null }
         val cardId = json.optString("cardId").ifBlank { null }
         val youtubeUrl = json.optString("youtubeUrl").ifBlank { null }
+        val directUrl = json.optString("directUrl").ifBlank { null }
         val startAtPrimaryMs = json.optLong("startAtPrimaryMs", System.currentTimeMillis())
         val offsetMs = json.optLong("clockOffsetMs", 0L)
         val localTargetStartMs = startAtPrimaryMs + offsetMs
@@ -494,7 +495,8 @@ object MultiRoomAudioManager {
             youtubeUrl = youtubeUrl,
             startAtEpochMs = localTargetStartMs,
             shouldSync = false,
-            fromMultiRoom = true
+            fromMultiRoom = true,
+            directUrl = directUrl
         )
     }
 
@@ -746,7 +748,8 @@ object MultiRoomAudioManager {
         surahNumber: String,
         title: String?,
         cardId: String?,
-        youtubeUrl: String?
+        youtubeUrl: String?,
+        directUrl: String? = null
     ): Long? {
         val receivers = _connectedReceivers.value
         if (receivers.isEmpty()) return null
@@ -767,6 +770,7 @@ object MultiRoomAudioManager {
                     put("title", title ?: "")
                     put("cardId", cardId ?: "")
                     put("youtubeUrl", youtubeUrl ?: "")
+                    put("directUrl", directUrl ?: "")
                     put("startAtPrimaryMs", startAtPrimaryMs)
                     put("clockOffsetMs", rx.clockOffsetMs)
                     put("ts", System.currentTimeMillis())

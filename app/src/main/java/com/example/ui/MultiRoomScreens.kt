@@ -750,8 +750,14 @@ fun HotspotNodeFullScreen(
                                 speaker = speaker,
                                 modifier = Modifier,
                                 onConnectClick = {
-                                    BluetoothSpeakerHelper.connectToSpeaker(context, speaker) { _, msg ->
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    if (speaker.isConnected) {
+                                        BluetoothSpeakerHelper.routeAudioToSpeaker(context, speaker) { _, msg ->
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        BluetoothSpeakerHelper.connectToSpeaker(context, speaker) { _, msg ->
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 }
                             )
@@ -832,7 +838,7 @@ private fun BluetoothSpeakerRowCard(
                 )
                 Text(
                     text = when {
-                        speaker.isConnected -> "متصلة وجاهزة لتشغيل القرآن"
+                        speaker.isConnected -> "متصلة • اضغط لنقل الصوت مباشرة"
                         speaker.isPaired -> "مقترنة • اضغط للتوصيل"
                         else -> "قريبة • اضغط للإقران"
                     },
@@ -849,7 +855,7 @@ private fun BluetoothSpeakerRowCard(
                 )
             ) {
                 Text(
-                    text = if (speaker.isConnected) "متصلة ✓" else "توصيل",
+                    text = if (speaker.isConnected) "نشطة ✓" else "توصيل",
                     color = if (speaker.isConnected) Color.White else Color(0xFFFFDF7A),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,

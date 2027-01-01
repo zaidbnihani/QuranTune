@@ -144,12 +144,29 @@ object BluetoothSpeakerHelper {
         initA2dpProxy(ctx)
 
         val activeConnected = mutableSetOf<String>()
+        val activeBtOutputNames = mutableSetOf<String>()
         try {
             a2dpProxy?.connectedDevices?.forEach { dev ->
                 dev.address?.let { activeConnected.add(it) }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Unable to query connected A2DP devices: ${t.message}")
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.forEach { info ->
+                    if (info.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        info.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                        info.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        info.type == AudioDeviceInfo.TYPE_BLE_BROADCAST
+                    ) {
+                        val prod = info.productName?.toString()?.trim().orEmpty()
+                        if (prod.isNotEmpty()) activeBtOutputNames.add(prod.lowercase())
+                    }
+                }
+            }
+        } catch (_: Throwable) {
         }
         connectedAddresses.clear()
         connectedAddresses.addAll(activeConnected)
@@ -162,7 +179,9 @@ object BluetoothSpeakerHelper {
                 val name = runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() }
                     ?: "جهاز بلوتوث"
                 val isAudio = isAudioDevice(device)
-                val isConn = activeConnected.contains(addr)
+                val isConn = activeConnected.contains(addr) ||
+                    (isAudio && activeBtOutputNames.contains(name.trim().lowercase()))
+                if (isConn) connectedAddresses.add(addr)
                 result[addr] = BluetoothSpeakerDevice(
                     name = name,
                     address = addr,
@@ -178,7 +197,7 @@ object BluetoothSpeakerHelper {
         // Merge live discovered devices (prioritize audio devices)
         for ((addr, dev) in discoveredMap) {
             if (!result.containsKey(addr)) {
-                result[addr] = dev.copy(isConnected = activeConnected.contains(addr))
+                result[addr] = dev.copy(isConnected = connectedAddresses.contains(addr))
             }
         }
 
@@ -237,12 +256,50 @@ object BluetoothSpeakerHelper {
     }
 
     /**
-     * Connects to a paired Bluetooth speaker using A2DP profile reflection when available,
-     * and returns true if initiated, or false if the user should complete pairing in system settings.
+     * Routes media audio directly to an already-connected Bluetooth speaker
+     * without opening system Bluetooth Settings (avoids the Disconnect / Cancel popup).
+     */
+    fun routeAudioToSpeaker(
+        context: Context,
+        speaker: BluetoothSpeakerDevice,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val ctx = context.applicationContext
+        try {
+            val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am != null) {
+                am.mode = AudioManager.MODE_NORMAL
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching { am.clearCommunicationDevice() }
+                } else {
+                    @Suppress("DEPRECATION")
+                    runCatching {
+                        am.stopBluetoothSco()
+                        am.isBluetoothScoOn = false
+                        am.isSpeakerphoneOn = false
+                    }
+                }
+            }
+            _activeSpeakerName.value = speaker.name
+            QuranAudioPlayer.refreshAudioRouting(ctx)
+            onResult(true, "تم نقل الصوت مباشرة إلى ${speaker.name}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Direct audio routing failed: ${t.message}")
+            onResult(false, "تعذر نقل الصوت مباشرة إلى ${speaker.name}")
+        }
+    }
+
+    /**
+     * Connects to a paired Bluetooth speaker using A2DP profile reflection when available.
+     * If the speaker is already connected, routes audio directly without opening system settings.
      */
     @SuppressLint("MissingPermission")
     fun connectToSpeaker(context: Context, speaker: BluetoothSpeakerDevice, onResult: (Boolean, String) -> Unit) {
         val ctx = context.applicationContext
+        if (speaker.isConnected || connectedAddresses.contains(speaker.address)) {
+            routeAudioToSpeaker(ctx, speaker, onResult)
+            return
+        }
         if (!hasConnectPermission(ctx)) {
             onResult(false, "يرجى منح صلاحية البلوتوث أولاً")
             return
@@ -277,20 +334,27 @@ object BluetoothSpeakerHelper {
 
             val proxy = a2dpProxy
             if (proxy != null) {
+                val connectedNow = runCatching {
+                    proxy.connectedDevices.any { it.address == speaker.address }
+                }.getOrDefault(false)
+                if (connectedNow) {
+                    connectedAddresses.add(speaker.address)
+                    routeAudioToSpeaker(ctx, speaker, onResult)
+                    return
+                }
                 val connectMethod = proxy.javaClass.getMethod("connect", BluetoothDevice::class.java)
                 val invoked = connectMethod.invoke(proxy, remoteDevice) as? Boolean ?: false
                 if (invoked) {
                     _activeSpeakerName.value = speaker.name
-                    onResult(true, "جاري توصيل الصوت بـ ${speaker.name}...")
+                    QuranAudioPlayer.refreshAudioRouting(ctx)
+                    onResult(true, "جاري توصيل الصوت مباشرة بـ ${speaker.name}...")
                     return
                 }
             }
-            openBluetoothSettings(ctx)
-            onResult(false, "اختر ${speaker.name} من شاشة البلوتوث لتثبيت الاتصال الصوتي")
+            onResult(false, "تعذر التوصيل المباشر بـ ${speaker.name} — تأكد أنها قريبة أو استخدم زر إعدادات البلوتوث")
         } catch (t: Throwable) {
-            Log.w(TAG, "A2DP connect fallback to settings: ${t.message}")
-            openBluetoothSettings(ctx)
-            onResult(false, "افتح إعدادات البلوتوث لاختيار ${speaker.name}")
+            Log.w(TAG, "A2DP connect failed: ${t.message}")
+            onResult(false, "تعذر التوصيل المباشر بـ ${speaker.name}")
         } finally {
             _connectingAddress.value = null
             refreshSpeakers(ctx)

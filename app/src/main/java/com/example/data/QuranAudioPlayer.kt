@@ -363,6 +363,17 @@ object QuranAudioPlayer {
         }
     }
 
+    fun refreshAudioRouting(context: Context) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        updateAudioOutputState(am)
+    }
+
+    internal fun buildFallbackSurahUrls(
+        reciterId: String?,
+        surahNumber: Int,
+        directUrl: String? = null
+    ): List<String> = DirectAudioRelayServer.buildFallbackSurahUrls(reciterId, surahNumber, directUrl)
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun playAudio(context: Context, reciterId: String?, surahNumber: String, title: String? = null, cardId: String? = null, youtubeUrl: String? = null, shouldSync: Boolean = true) {
         val appContext = context.applicationContext
@@ -385,15 +396,16 @@ object QuranAudioPlayer {
         youtubeUrl: String? = null,
         startAtEpochMs: Long,
         shouldSync: Boolean = false,
-        fromMultiRoom: Boolean = true
+        fromMultiRoom: Boolean = true,
+        directUrl: String? = null
     ) {
         val appContext = context.applicationContext
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                playAudioInternal(appContext, reciterId, surahNumber, title, cardId, youtubeUrl, shouldSync, startAtEpochMs, fromMultiRoom)
+                playAudioInternal(appContext, reciterId, surahNumber, title, cardId, youtubeUrl, shouldSync, startAtEpochMs, fromMultiRoom, directUrl)
             }
         } else {
-            playAudioInternal(appContext, reciterId, surahNumber, title, cardId, youtubeUrl, shouldSync, startAtEpochMs, fromMultiRoom)
+            playAudioInternal(appContext, reciterId, surahNumber, title, cardId, youtubeUrl, shouldSync, startAtEpochMs, fromMultiRoom, directUrl)
         }
     }
 
@@ -407,11 +419,13 @@ object QuranAudioPlayer {
         youtubeUrl: String? = null,
         shouldSync: Boolean = true,
         startAtEpochMs: Long? = null,
-        fromMultiRoom: Boolean = false
+        fromMultiRoom: Boolean = false,
+        directUrl: String? = null
     ) {
         cancelScheduledStart()
         val effectiveStartAtMs: Long? = if (!fromMultiRoom && MultiRoomAudioManager.hasConnectedReceivers()) {
-            MultiRoomAudioManager.broadcastPlayIfPrimary(reciterId, surahNumber, title, cardId, youtubeUrl)
+            val resolvedDirectUrl = resolveBroadcastDirectUrl(context, reciterId, surahNumber, youtubeUrl)
+            MultiRoomAudioManager.broadcastPlayIfPrimary(reciterId, surahNumber, title, cardId, youtubeUrl, resolvedDirectUrl)
         } else {
             startAtEpochMs
         }
@@ -578,13 +592,14 @@ object QuranAudioPlayer {
         }
 
         val isCustomUri = surahNumber.startsWith("content://") || surahNumber.startsWith("file://")
+        val hasDirectStream = !directUrl.isNullOrBlank() && (directUrl.startsWith("http://") || directUrl.startsWith("https://"))
         val validSurah = surahNumber.toIntOrNull()
-        if (validSurah == null && !isCustomUri) {
+        if (validSurah == null && !isCustomUri && !hasDirectStream) {
             Toast.makeText(context, "الرجاء تعديل البطاقة واختيار السورة الصحيحة", Toast.LENGTH_LONG).show()
             return
         }
         
-        if (!isCustomUri && validSurah !in 1..114 && validSurah !in -3..-1) {
+        if (!isCustomUri && !hasDirectStream && validSurah !in 1..114 && validSurah !in -3..-1) {
             Toast.makeText(context, "الرجاء تعديل البطاقة واختيار السورة الصحيحة", Toast.LENGTH_LONG).show()
             return
         }
@@ -599,16 +614,28 @@ object QuranAudioPlayer {
             }
             
             val mediaItems = mutableListOf<MediaItem>()
+            var fallbackUrls: List<String> = emptyList()
+            var activeCacheKey: String? = null
             
             if (isCustomUri) {
-                mediaItems.add(createMediaItem(surahNumber, title, reciterId))
+                // On secondary device, prefer the Primary phone's direct LAN HTTP relay URL!
+                val uriToPlay = if (fromMultiRoom && hasDirectStream) directUrl!! else surahNumber
+                mediaItems.add(createMediaItem(uriToPlay, title, reciterId))
             } else if (validSurah == -1) {
                 val local = getLocalFile("athkar_sabah.mp3")
-                val uri = if (local != null) local.toURI().toString() else "https://backup.qurango.net/radio/athkar_sabah"
+                val uri = when {
+                    local != null -> local.toURI().toString()
+                    hasDirectStream -> directUrl!!
+                    else -> "https://backup.qurango.net/radio/athkar_sabah"
+                }
                 mediaItems.add(createMediaItem(uri, "أذكار الصباح", reciterId))
             } else if (validSurah == -2) {
                 val local = getLocalFile("athkar_masa.mp3")
-                val uri = if (local != null) local.toURI().toString() else "https://backup.qurango.net/radio/athkar_masa"
+                val uri = when {
+                    local != null -> local.toURI().toString()
+                    hasDirectStream -> directUrl!!
+                    else -> "https://backup.qurango.net/radio/athkar_masa"
+                }
                 mediaItems.add(createMediaItem(uri, "أذكار المساء", reciterId))
             } else if (validSurah == -3) {
                 var server = if (reciterId.isNullOrBlank()) "https://server11.mp3quran.net/a_jabr/" else reciterId
@@ -616,7 +643,8 @@ object QuranAudioPlayer {
                 val baseServer = if (server.endsWith("/")) server else "$server/"
                 for (s in 78..114) {
                     val surahTitle = getSurahName(s)
-                    val local = getLocalFile("quran_${reciterId.hashCode()}_${s}.mp3")
+                    val cacheKey = "quran_${reciterId.hashCode()}_${s}"
+                    val local = getLocalFile("$cacheKey.mp3") ?: DirectAudioRelayServer.getCachedFile(context, cacheKey)
                     val uri = if (local != null) local.toURI().toString() else {
                         val formattedSurah = String.format(java.util.Locale.US, "%03d", s)
                         "$baseServer$formattedSurah.mp3"
@@ -624,19 +652,29 @@ object QuranAudioPlayer {
                     mediaItems.add(createMediaItem(uri, surahTitle, reciterId))
                 }
             } else if (validSurah != null && validSurah in 1..114) {
-                val local = getLocalFile("quran_${reciterId.hashCode()}_${validSurah}.mp3")
-                val uri = if (local != null) {
-                    local.toURI().toString()
-                } else {
-                    var server = if (reciterId.isNullOrBlank()) "https://server11.mp3quran.net/a_jabr/" else reciterId
-                    if (!server.startsWith("http")) server = "https://server11.mp3quran.net/a_jabr/"
-                    val baseServer = if (server.endsWith("/")) server else "$server/"
-                    val formattedSurah = String.format(java.util.Locale.US, "%03d", validSurah)
-                    "$baseServer$formattedSurah.mp3"
+                val cacheKey = "quran_${reciterId.hashCode()}_${validSurah}"
+                activeCacheKey = cacheKey
+                val local = getLocalFile("$cacheKey.mp3") ?: DirectAudioRelayServer.getCachedFile(context, cacheKey)
+                fallbackUrls = buildFallbackSurahUrls(reciterId, validSurah, directUrl)
+                val primaryUri = when {
+                    local != null -> local.toURI().toString()
+                    fallbackUrls.isNotEmpty() -> fallbackUrls.first()
+                    else -> "https://server8.mp3quran.net/afs/${String.format(java.util.Locale.US, "%03d", validSurah)}.mp3"
                 }
-                mediaItems.add(createMediaItem(uri, title ?: getSurahName(validSurah), reciterId))
+                // Stream immediately with zero wait, and cache online HTTPS audio in background for ~0ms future plays
+                if (local == null && primaryUri.startsWith("https://")) {
+                    DirectAudioRelayServer.cacheUrlInBackground(context, primaryUri, cacheKey)
+                }
+                mediaItems.add(createMediaItem(primaryUri, title ?: getSurahName(validSurah), reciterId))
+            } else if (hasDirectStream) {
+                mediaItems.add(createMediaItem(directUrl!!, title ?: "تلاوة مباشرة", reciterId))
             }
             
+            var fallbackIndex = if (mediaItems.isNotEmpty() && fallbackUrls.isNotEmpty()) {
+                val firstUri = mediaItems.first().localConfiguration?.uri?.toString()
+                fallbackUrls.indexOf(firstUri).takeIf { it >= 0 } ?: -1
+            } else -1
+
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 getController(context) { player ->
                     try {
@@ -667,8 +705,24 @@ object QuranAudioPlayer {
                                 }
                             }
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                _lastPlaybackError.value = "تعذر تشغيل ($title) من الخادم، قد يكون القارئ غير متوفر أو الاتصال ضعيف."
-                                Toast.makeText(context, "فشل تشغيل الصوت، قد يكون القارئ غير متوفر لهذه السورة.", Toast.LENGTH_LONG).show()
+                                // Seamlessly retry next mirror server before reporting an error
+                                val nextIdx = fallbackIndex + 1
+                                if (nextIdx in fallbackUrls.indices) {
+                                    fallbackIndex = nextIdx
+                                    val nextUrl = fallbackUrls[nextIdx]
+                                    _lastPlaybackError.value = null
+                                    if (activeCacheKey != null && nextUrl.startsWith("https://")) {
+                                        DirectAudioRelayServer.cacheUrlInBackground(context, nextUrl, activeCacheKey)
+                                    }
+                                    player.stop()
+                                    player.clearMediaItems()
+                                    player.setMediaItem(createMediaItem(nextUrl, title, reciterId))
+                                    player.prepare()
+                                    player.playWhenReady = true
+                                    return
+                                }
+                                _lastPlaybackError.value = "تعذر الاتصال بخادم الصوت لتشغيل ($title)."
+                                Toast.makeText(context, "تعذر تشغيل الصوت حالياً، يرجى التحقق من اتصال الإنترنت.", Toast.LENGTH_SHORT).show()
                                 QuranAudioPlayer.onPlaybackStateChanged?.invoke(false, title, cardId)
                                 if (shouldSync) SyncManager.publishState(context, "stop", title, cardId, reciterId, surahNumber, youtubeUrl)
                                 player.stop()
@@ -681,6 +735,46 @@ object QuranAudioPlayer {
                     }
                 }
             }
+        }
+    }
+
+    private fun resolveBroadcastDirectUrl(
+        context: Context,
+        reciterId: String?,
+        surahNumber: String,
+        youtubeUrl: String?
+    ): String? {
+        return try {
+            if (!youtubeUrl.isNullOrBlank()) {
+                val videoId = com.example.utils.YoutubeUtils.extractVideoId(youtubeUrl)
+                val ytFile = videoId?.let {
+                    java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "youtube_$it.mp3")
+                }
+                if (ytFile != null && ytFile.exists() && ytFile.length() > 0L) {
+                    return DirectAudioRelayServer.registerFileForStreaming(context, ytFile)
+                }
+                return null
+            }
+            if (surahNumber.startsWith("content://") || surahNumber.startsWith("file://")) {
+                return DirectAudioRelayServer.registerUriForStreaming(context, android.net.Uri.parse(surahNumber))
+            }
+            val validSurah = surahNumber.toIntOrNull() ?: return null
+            if (validSurah in 1..114) {
+                val cacheKey = "quran_${reciterId.hashCode()}_$validSurah"
+                val localFile = java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), "$cacheKey.mp3")
+                    .takeIf { it.exists() && it.length() > 0L }
+                    ?: DirectAudioRelayServer.getCachedFile(context, cacheKey)
+                if (localFile != null) {
+                    // Direct ultra-fast LAN stream from Primary phone -> Secondary phone (no local copy needed!)
+                    DirectAudioRelayServer.registerFileForStreaming(context, localFile)?.let { return it }
+                }
+                return buildFallbackSurahUrls(reciterId, validSurah).firstOrNull()
+            }
+            if (validSurah == -1) return "https://backup.qurango.net/radio/athkar_sabah"
+            if (validSurah == -2) return "https://backup.qurango.net/radio/athkar_masa"
+            null
+        } catch (_: Throwable) {
+            null
         }
     }
 
