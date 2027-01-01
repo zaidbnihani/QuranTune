@@ -290,6 +290,54 @@ object BluetoothSpeakerHelper {
     }
 
     /**
+     * Disconnects a currently connected Bluetooth speaker via A2DP profile reflection.
+     * Falls back to a clear status message (and optional Settings shortcut) if restricted by the OS.
+     */
+    @SuppressLint("MissingPermission")
+    fun disconnectSpeaker(
+        context: Context,
+        speaker: BluetoothSpeakerDevice,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val ctx = context.applicationContext
+        if (!hasConnectPermission(ctx)) {
+            onResult(false, "يرجى منح صلاحية البلوتوث أولاً")
+            return
+        }
+        val adapter = getAdapter(ctx)
+        if (adapter == null || !adapter.isEnabled) {
+            onResult(false, "البلوتوث مغلق بالفعل")
+            return
+        }
+        try {
+            val remoteDevice = adapter.getRemoteDevice(speaker.address)
+            val proxy = a2dpProxy
+            if (proxy != null) {
+                val disconnectMethod = proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java)
+                val invoked = disconnectMethod.invoke(proxy, remoteDevice) as? Boolean ?: false
+                if (invoked) {
+                    connectedAddresses.remove(speaker.address)
+                    if (_activeSpeakerName.value == speaker.name) {
+                        _activeSpeakerName.value = null
+                    }
+                    QuranAudioPlayer.refreshAudioRouting(ctx)
+                    refreshSpeakers(ctx)
+                    onResult(true, "تم فصل ${speaker.name}")
+                    return
+                }
+            }
+            openBluetoothSettings(ctx)
+            onResult(false, "تم فتح إعدادات البلوتوث لفصل ${speaker.name}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "A2DP disconnect failed: ${t.message}")
+            openBluetoothSettings(ctx)
+            onResult(false, "تم فتح إعدادات البلوتوث لفصل ${speaker.name}")
+        } finally {
+            refreshSpeakers(ctx)
+        }
+    }
+
+    /**
      * Connects to a paired Bluetooth speaker using A2DP profile reflection when available.
      * If the speaker is already connected, routes audio directly without opening system settings.
      */

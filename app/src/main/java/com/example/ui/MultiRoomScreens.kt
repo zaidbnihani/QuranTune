@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
@@ -66,6 +67,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsBluetooth
 import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
@@ -79,6 +81,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -136,6 +140,7 @@ fun HotspotNodeFullScreen(
     var hasBtPermission by remember { mutableStateOf(BluetoothSpeakerHelper.hasConnectPermission(context)) }
     var editingName by remember { mutableStateOf(false) }
     var customRoomInput by remember(roomName) { mutableStateOf(roomName) }
+    var speakerPendingDisconnect by remember { mutableStateOf<BluetoothSpeakerDevice?>(null) }
 
     val btPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -751,9 +756,7 @@ fun HotspotNodeFullScreen(
                                 modifier = Modifier,
                                 onConnectClick = {
                                     if (speaker.isConnected) {
-                                        BluetoothSpeakerHelper.routeAudioToSpeaker(context, speaker) { _, msg ->
-                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                        }
+                                        speakerPendingDisconnect = speaker
                                     } else {
                                         BluetoothSpeakerHelper.connectToSpeaker(context, speaker) { _, msg ->
                                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -781,6 +784,53 @@ fun HotspotNodeFullScreen(
                     }
                 }
             }
+        }
+
+        speakerPendingDisconnect?.let { targetSpeaker ->
+            AlertDialog(
+                onDismissRequest = { speakerPendingDisconnect = null },
+                containerColor = Color(0xFF0A2E1C),
+                titleContentColor = Color(0xFFFFDF7A),
+                textContentColor = Color.White,
+                title = {
+                    Text(
+                        text = targetSpeaker.name,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                text = {
+                    Text("هل تريد فصل هذه السماعة الآن؟")
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            speakerPendingDisconnect = null
+                            BluetoothSpeakerHelper.disconnectSpeaker(context, targetSpeaker) { _, msg ->
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFD32F2F),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("confirm_disconnect_bt_speaker")
+                    ) {
+                        Text("فصل", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { speakerPendingDisconnect = null },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("إلغاء", color = Color.White.copy(alpha = 0.8f))
+                    }
+                }
+            )
         }
     }
 }
@@ -838,7 +888,7 @@ private fun BluetoothSpeakerRowCard(
                 )
                 Text(
                     text = when {
-                        speaker.isConnected -> "متصلة • اضغط لنقل الصوت مباشرة"
+                        speaker.isConnected -> "متصلة • اضغط للفصل"
                         speaker.isPaired -> "مقترنة • اضغط للتوصيل"
                         else -> "قريبة • اضغط للإقران"
                     },
@@ -848,18 +898,18 @@ private fun BluetoothSpeakerRowCard(
             }
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = if (speaker.isConnected) Color(0xFF2E7D32) else Color(0xFFD4AF37).copy(alpha = 0.2f),
+                color = if (speaker.isConnected) Color(0xFFD32F2F).copy(alpha = 0.85f) else Color(0xFFD4AF37).copy(alpha = 0.2f),
                 border = BorderStroke(
                     1.dp,
-                    if (speaker.isConnected) Color(0xFF81C784) else Color(0xFFD4AF37).copy(alpha = 0.6f)
+                    if (speaker.isConnected) Color(0xFFEF9A9A) else Color(0xFFD4AF37).copy(alpha = 0.6f)
                 )
             ) {
                 Text(
-                    text = if (speaker.isConnected) "نشطة ✓" else "توصيل",
+                    text = if (speaker.isConnected) "فصل" else "توصيل",
                     color = if (speaker.isConnected) Color.White else Color(0xFFFFDF7A),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
         }
@@ -877,6 +927,7 @@ fun ConnectToHotspotFullScreen(
     val discoveredNodes by MultiRoomAudioManager.discoveredNodes.collectAsStateWithLifecycle()
     val connectedReceivers by MultiRoomAudioManager.connectedReceivers.collectAsStateWithLifecycle()
     val pendingConnectNodeIds by MultiRoomAudioManager.pendingConnectNodeIds.collectAsStateWithLifecycle()
+    val masterVolume by MultiRoomAudioManager.masterVolumeRatio.collectAsStateWithLifecycle()
 
     var selectedNodeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showManualIp by remember { mutableStateOf(false) }
@@ -896,6 +947,7 @@ fun ConnectToHotspotFullScreen(
 
     LaunchedEffect(Unit) {
         MultiRoomAudioManager.ensureInitialized(context)
+        MultiRoomAudioManager.refreshMasterVolumeFromSystem(context)
         MultiRoomAudioManager.startDiscovery(context)
     }
 
@@ -1066,10 +1118,76 @@ fun ConnectToHotspotFullScreen(
                             }
                         }
 
+                        item(key = "master_volume_card") {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("master_volume_card"),
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF0A2E1C),
+                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.45f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                                contentDescription = null,
+                                                tint = Color(0xFFD4AF37),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "صوت موحّد لكل السماعات",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            )
+                                        }
+                                        Text(
+                                            text = "${(masterVolume * 100).toInt()}%",
+                                            color = Color(0xFFFFDF7A),
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                    Slider(
+                                        value = masterVolume,
+                                        onValueChange = { MultiRoomAudioManager.setMasterVolume(context, it) },
+                                        valueRange = 0f..1f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color(0xFFD4AF37),
+                                            activeTrackColor = Color(0xFFD4AF37),
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                                        ),
+                                        modifier = Modifier.testTag("master_volume_slider")
+                                    )
+                                    Text(
+                                        text = "اضغط أيقونة الموازنة بجانب أي جهاز لمساواة مستوى الصوت وتوقيت السماعة بين الغرف",
+                                        color = Color.White.copy(alpha = 0.65f),
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+
                         items(connectedReceivers, key = { "conn_${it.nodeId}" }) { rx ->
                             ConnectedReceiverCard(
                                 receiver = rx,
                                 modifier = Modifier,
+                                onVolumeTrimChange = { newTrim ->
+                                    MultiRoomAudioManager.updateReceiverVolumeTrim(context, rx.nodeId, newTrim)
+                                },
+                                onLatencyOffsetChange = { newOffset ->
+                                    MultiRoomAudioManager.updateReceiverLatencyOffset(context, rx.nodeId, newOffset)
+                                },
                                 onDisconnect = { MultiRoomAudioManager.disconnectReceiver(rx.nodeId) }
                             )
                         }
@@ -1328,57 +1446,134 @@ fun ConnectToHotspotFullScreen(
 private fun ConnectedReceiverCard(
     receiver: ConnectedReceiverNode,
     modifier: Modifier = Modifier,
+    onVolumeTrimChange: (Float) -> Unit,
+    onLatencyOffsetChange: (Long) -> Unit,
     onDisconnect: () -> Unit
 ) {
+    var expanded by remember { mutableStateOf(false) }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = Color(0xFF0E3E26),
         border = BorderStroke(1.5.dp, Color(0xFF66BB6A))
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF2E7D32).copy(alpha = 0.38f)),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.Speaker,
-                    contentDescription = receiver.roomName,
-                    tint = Color(0xFF81C784),
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF2E7D32).copy(alpha = 0.38f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Speaker,
+                        contentDescription = receiver.roomName,
+                        tint = Color(0xFF81C784),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = receiver.roomName,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = "${receiver.speakerName} • ${if (receiver.isLocalLan) "Wi-Fi محلي • ${receiver.rttMs}ms" else "متصل عبر الإنترنت"}",
+                        color = Color(0xFF81C784),
+                        fontSize = 12.sp
+                    )
+                }
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.testTag("tune_receiver_${receiver.nodeId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "موازنة الصوت والتأخير",
+                        tint = if (expanded) Color(0xFFFFDF7A) else Color.White.copy(alpha = 0.78f)
+                    )
+                }
+                IconButton(
+                    onClick = onDisconnect,
+                    modifier = Modifier.testTag("disconnect_receiver_${receiver.nodeId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "فصل",
+                        tint = Color(0xFFEF5350)
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = receiver.roomName,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-                Text(
-                    text = "${receiver.speakerName} • ${if (receiver.isLocalLan) "Wi-Fi محلي • ${receiver.rttMs}ms" else "متصل عبر الإنترنت"}",
-                    color = Color(0xFF81C784),
-                    fontSize = 12.sp
-                )
-            }
-            IconButton(
-                onClick = onDisconnect,
-                modifier = Modifier.testTag("disconnect_receiver_${receiver.nodeId}")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "فصل",
-                    tint = Color(0xFFEF5350)
-                )
+            if (expanded) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "وزن علوّ السماعة",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "${(receiver.volumeTrim * 100).toInt()}%",
+                            color = Color(0xFFFFDF7A),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Slider(
+                        value = receiver.volumeTrim,
+                        onValueChange = onVolumeTrimChange,
+                        valueRange = 0.3f..1.8f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFFD4AF37),
+                            activeTrackColor = Color(0xFF81C784),
+                            inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "موازنة توقيت السماعة (تأخير/تقديم)",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "${if (receiver.latencyOffsetMs > 0) "+" else ""}${receiver.latencyOffsetMs}ms",
+                            color = Color(0xFFFFDF7A),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Slider(
+                        value = receiver.latencyOffsetMs.toFloat(),
+                        onValueChange = { onLatencyOffsetChange(it.toLong()) },
+                        valueRange = -300f..300f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFFD4AF37),
+                            activeTrackColor = Color(0xFFD4AF37),
+                            inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                        )
+                    )
+                }
             }
         }
     }

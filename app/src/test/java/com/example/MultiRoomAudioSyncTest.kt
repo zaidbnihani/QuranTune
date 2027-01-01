@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.data.DriftAction
 import com.example.data.MultiRoomAudioManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -47,13 +48,33 @@ class MultiRoomAudioSyncTest {
     }
 
     @Test
-    fun leadTime_lanIsTightAndInternetHasBufferSafety() {
+    fun leadTime_lanAllowsBufferHeadroomAndInternetHasSafety() {
         val lanLead = MultiRoomAudioManager.computeScheduledLeadTimeMs(maxRttMs = 4L, hasInternetOnly = false)
         val internetLead = MultiRoomAudioManager.computeScheduledLeadTimeMs(maxRttMs = 120L, hasInternetOnly = true)
         val extremeLead = MultiRoomAudioManager.computeScheduledLeadTimeMs(maxRttMs = 2000L, hasInternetOnly = true)
 
-        assertTrue("LAN lead should be responsive (< 800ms), got $lanLead", lanLead in 550L..800L)
-        assertTrue("Internet lead should be >= 1250ms, got $internetLead", internetLead >= 1250L)
-        assertEquals(2600L, extremeLead)
+        assertTrue("LAN lead should be 900..1200ms, got $lanLead", lanLead in 900L..1200L)
+        assertTrue("Internet lead should be >= 1500ms, got $internetLead", internetLead >= 1500L)
+        assertEquals(2800L, extremeLead)
+    }
+
+    @Test
+    fun driftCorrection_locksSmallDriftSteersMediumAndSeeksLarge() {
+        assertEquals(DriftAction.LOCKED to 1.0f, MultiRoomAudioManager.computeDriftCorrection(0L))
+        assertEquals(DriftAction.LOCKED to 1.0f, MultiRoomAudioManager.computeDriftCorrection(20L))
+        assertEquals(DriftAction.LOCKED to 1.0f, MultiRoomAudioManager.computeDriftCorrection(-25L))
+        assertEquals(DriftAction.SPEED_UP to 1.04f, MultiRoomAudioManager.computeDriftCorrection(80L))
+        assertEquals(DriftAction.SLOW_DOWN to 0.96f, MultiRoomAudioManager.computeDriftCorrection(-95L))
+        assertEquals(DriftAction.HARD_SEEK to 1.0f, MultiRoomAudioManager.computeDriftCorrection(250L))
+        assertEquals(DriftAction.HARD_SEEK to 1.0f, MultiRoomAudioManager.computeDriftCorrection(-300L))
+    }
+
+    @Test
+    fun receiverStreamVolume_appliesTrimAndClampsSafely() {
+        assertEquals(0, MultiRoomAudioManager.computeReceiverStreamVolume(0f, 1.5f, 15))
+        assertEquals(8, MultiRoomAudioManager.computeReceiverStreamVolume(0.5f, 1.0f, 15))
+        assertEquals(12, MultiRoomAudioManager.computeReceiverStreamVolume(0.5f, 1.6f, 15))
+        assertEquals(4, MultiRoomAudioManager.computeReceiverStreamVolume(0.5f, 0.5f, 15))
+        assertEquals(15, MultiRoomAudioManager.computeReceiverStreamVolume(1.0f, 1.8f, 15))
     }
 }

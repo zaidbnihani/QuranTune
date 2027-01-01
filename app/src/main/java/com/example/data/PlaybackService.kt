@@ -32,6 +32,35 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!MultiRoomAudioManager.hasConnectedReceivers()) return
+                if (MultiRoomAudioManager.role.value == MultiRoomRole.HOTSPOT_RECEIVER &&
+                    !MultiRoomAudioManager.hasConnectedReceivers()
+                ) return
+                if (QuranAudioPlayer.isExternalAutoBroadcastSuppressed()) return
+                if (player.mediaItemCount == 0) return
+                val posMs = player.currentPosition.coerceAtLeast(0L)
+                if (playWhenReady) {
+                    MultiRoomAudioManager.broadcastResumeIfPrimary(posMs)
+                } else {
+                    MultiRoomAudioManager.broadcastPauseIfPrimary(posMs)
+                }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: androidx.media3.common.Player.PositionInfo,
+                newPosition: androidx.media3.common.Player.PositionInfo,
+                reason: Int
+            ) {
+                if (reason != androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK) return
+                if (!MultiRoomAudioManager.hasConnectedReceivers()) return
+                if (QuranAudioPlayer.isExternalAutoBroadcastSuppressed()) return
+                val posMs = newPosition.positionMs.coerceAtLeast(0L)
+                MultiRoomAudioManager.broadcastSeekIfPrimary(posMs, player.playWhenReady)
+            }
+        })
             
         mediaSession = MediaSession.Builder(this, player).build()
 

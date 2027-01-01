@@ -1031,9 +1031,9 @@ fun QuranAppDashboard(
                                             BorderStroke(1.2.dp, Color(0xFFEF5350).copy(alpha = 0.5f)),
                                             shape = RoundedCornerShape(16.dp)
                                         )
-                                        .clickable { 
+                                        .clickable {
                                             currentPlayingIndex = -1
-                                            viewModel.stopAudio() 
+                                            viewModel.stopAudio()
                                         }
                                         .padding(horizontal = 16.dp),
                                     contentAlignment = Alignment.CenterStart

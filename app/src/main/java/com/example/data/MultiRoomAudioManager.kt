@@ -67,8 +67,17 @@ data class ConnectedReceiverNode(
     val isLocalLan: Boolean,
     val rttMs: Long = 0L,
     val clockOffsetMs: Long = 0L,
-    val bestRttMs: Long = Long.MAX_VALUE
+    val bestRttMs: Long = Long.MAX_VALUE,
+    val volumeTrim: Float = 1.0f,
+    val latencyOffsetMs: Long = 0L
 )
+
+enum class DriftAction {
+    LOCKED,
+    SPEED_UP,
+    SLOW_DOWN,
+    HARD_SEEK
+}
 
 data class IncomingHotspotPairRequest(
     val requesterId: String,
@@ -153,6 +162,7 @@ object MultiRoomAudioManager {
     private var beaconJob: Job? = null
     private var udpListenerJob: Job? = null
     private var pingJob: Job? = null
+    private var syncTickJob: Job? = null
     private var pruneJob: Job? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var nsdManager: NsdManager? = null
@@ -160,6 +170,17 @@ object MultiRoomAudioManager {
     private var nsdDiscoveryListener: NsdManager.DiscoveryListener? = null
     private var firebaseNodesListener: ValueEventListener? = null
     private var firebaseSignalListener: ValueEventListener? = null
+    private var volumeReceiver: android.content.BroadcastReceiver? = null
+    private var volumeReceiverRegistered = false
+    private var lastAppliedVolumeChangeMs = 0L
+
+    private val _masterVolumeRatio = MutableStateFlow(0.75f)
+    val masterVolumeRatio: StateFlow<Float> = _masterVolumeRatio.asStateFlow()
+
+    private val receiversLock = Any()
+    private val nsdResolveQueue = ArrayDeque<NsdServiceInfo>()
+    @Volatile
+    private var isResolvingNsd = false
 
     private val discoveredMap = ConcurrentHashMap<String, DiscoveredHotspotNode>()
     private val primarySockets = ConcurrentHashMap<String, SocketSession>()
@@ -168,12 +189,30 @@ object MultiRoomAudioManager {
     private var pendingFirebaseRequesterId: String? = null
     private val processedSignalIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
+    // Receiver-side last known sync metadata from Primary
+    @Volatile
+    private var receiverClockOffsetMs: Long = 0L
+    @Volatile
+    private var receiverVolumeTrim: Float = 1.0f
+    @Volatile
+    private var receiverLatencyOffsetMs: Long = 0L
+    @Volatile
+    private var receiverLastCardReciter: String? = null
+    @Volatile
+    private var receiverLastCardSurah: String? = null
+    @Volatile
+    private var receiverLastCardTitle: String? = null
+    @Volatile
+    private var receiverLastCardId: String? = null
+    @Volatile
+    private var receiverLastDirectUrl: String? = null
+
     private data class SocketSession(
         val socket: Socket,
         val writer: BufferedWriter,
-        val remoteId: String,
-        val remoteName: String,
-        var isApproved: Boolean = false
+        @Volatile var remoteId: String,
+        var remoteName: String,
+        @Volatile var isApproved: Boolean = false
     ) {
         @Synchronized
         fun send(json: JSONObject): Boolean {
@@ -201,8 +240,128 @@ object MultiRoomAudioManager {
     }
 
     fun computeScheduledLeadTimeMs(maxRttMs: Long, hasInternetOnly: Boolean): Long {
-        val base = if (hasInternetOnly) 1250L else 580L
-        return max(base, maxRttMs * 3L + 350L).coerceAtMost(2600L)
+        val base = if (hasInternetOnly) 1500L else 950L
+        return max(base, maxRttMs * 3L + 500L).coerceAtMost(2800L)
+    }
+
+    /**
+     * Determines smooth drift-correction action on a receiver phone.
+     * Positive driftMs means the receiver is BEHIND the Primary phone.
+     */
+    fun computeDriftCorrection(driftMs: Long): Pair<DriftAction, Float> {
+        return when {
+            driftMs > 180L || driftMs < -180L -> DriftAction.HARD_SEEK to 1.0f
+            driftMs > 25L -> DriftAction.SPEED_UP to 1.04f
+            driftMs < -25L -> DriftAction.SLOW_DOWN to 0.96f
+            else -> DriftAction.LOCKED to 1.0f
+        }
+    }
+
+    /**
+     * Maps normalized master volume (0..1) and per-device calibration trim (0.3..1.8)
+     * into an Android STREAM_MUSIC integer volume index.
+     */
+    fun computeReceiverStreamVolume(masterRatio: Float, trim: Float, maxStreamVolume: Int): Int {
+        if (maxStreamVolume <= 0) return 0
+        val clampedMaster = masterRatio.coerceIn(0f, 1f)
+        val clampedTrim = trim.coerceIn(0.3f, 1.8f)
+        if (clampedMaster <= 0.001f) return 0
+        val target = kotlin.math.round(clampedMaster * clampedTrim * maxStreamVolume).toInt()
+        return target.coerceIn(0, maxStreamVolume)
+    }
+
+    private fun getSavedVolumeTrim(context: Context, nodeId: String): Float {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getFloat("trim_$nodeId", 1.0f).coerceIn(0.3f, 1.8f)
+    }
+
+    private fun getSavedLatencyOffset(context: Context, nodeId: String): Long {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong("lat_$nodeId", 0L).coerceIn(-400L, 400L)
+    }
+
+    fun updateReceiverVolumeTrim(context: Context, nodeId: String, trim: Float) {
+        val clean = trim.coerceIn(0.3f, 1.8f)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putFloat("trim_$nodeId", clean).apply()
+        synchronized(receiversLock) {
+            _connectedReceivers.value = _connectedReceivers.value.map {
+                if (it.nodeId == nodeId) it.copy(volumeTrim = clean) else it
+            }
+        }
+        sendVolumeToReceiver(nodeId, _masterVolumeRatio.value, clean)
+    }
+
+    fun updateReceiverLatencyOffset(context: Context, nodeId: String, offsetMs: Long) {
+        val clean = offsetMs.coerceIn(-400L, 400L)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putLong("lat_$nodeId", clean).apply()
+        synchronized(receiversLock) {
+            _connectedReceivers.value = _connectedReceivers.value.map {
+                if (it.nodeId == nodeId) it.copy(latencyOffsetMs = clean) else it
+            }
+        }
+    }
+
+    fun setMasterVolume(context: Context, ratio: Float) {
+        val clean = ratio.coerceIn(0f, 1f)
+        _masterVolumeRatio.value = clean
+        lastAppliedVolumeChangeMs = System.currentTimeMillis()
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            if (am != null) {
+                val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                val target = computeReceiverStreamVolume(clean, 1.0f, maxVol)
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0)
+            }
+        } catch (_: Throwable) {}
+        broadcastVolumeIfPrimary(clean)
+    }
+
+    fun refreshMasterVolumeFromSystem(context: Context) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val curVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            _masterVolumeRatio.value = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+        } catch (_: Throwable) {}
+    }
+
+    private fun registerPrimaryVolumeWatcher(context: Context) {
+        if (volumeReceiverRegistered) return
+        val ctx = context.applicationContext
+        refreshMasterVolumeFromSystem(ctx)
+        val filter = android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                if (_connectedReceivers.value.isEmpty()) return
+                val streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1)
+                if (streamType != android.media.AudioManager.STREAM_MUSIC) return
+                if (System.currentTimeMillis() - lastAppliedVolumeChangeMs < 150L) return
+                refreshMasterVolumeFromSystem(c)
+                broadcastVolumeIfPrimary(_masterVolumeRatio.value)
+            }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                ctx.registerReceiver(receiver, filter)
+            }
+            volumeReceiver = receiver
+            volumeReceiverRegistered = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Volume watcher registration failed: ${t.message}")
+        }
+    }
+
+    private fun unregisterPrimaryVolumeWatcher(context: Context) {
+        if (!volumeReceiverRegistered) return
+        try {
+            volumeReceiver?.let { context.applicationContext.unregisterReceiver(it) }
+        } catch (_: Throwable) {}
+        volumeReceiver = null
+        volumeReceiverRegistered = false
     }
 
     fun ensureInitialized(context: Context) {
@@ -433,6 +592,12 @@ object MultiRoomAudioManager {
                         val t1 = System.currentTimeMillis()
                         val t0 = json.optLong("t0", t1)
                         val lastRtt = json.optLong("lastRtt", -1L)
+                        if (json.has("clockOffsetMs")) {
+                            receiverClockOffsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
+                        }
+                        if (json.has("latencyOffsetMs")) {
+                            receiverLatencyOffsetMs = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
+                        }
                         if (lastRtt >= 0L) _receiverLatencyMs.value = lastRtt
                         val pong = JSONObject().apply {
                             put("type", "PONG")
@@ -446,6 +611,31 @@ object MultiRoomAudioManager {
                     "PLAY_SYNC" -> {
                         if (session?.isApproved == true) {
                             handleRemotePlaySync(context, json)
+                        }
+                    }
+                    "PAUSE_SYNC" -> {
+                        if (session?.isApproved == true) {
+                            handleRemotePauseSync(json)
+                        }
+                    }
+                    "RESUME_SYNC" -> {
+                        if (session?.isApproved == true) {
+                            handleRemoteResumeSync(json)
+                        }
+                    }
+                    "SEEK_SYNC" -> {
+                        if (session?.isApproved == true) {
+                            handleRemoteSeekSync(json)
+                        }
+                    }
+                    "VOLUME_SYNC" -> {
+                        if (session?.isApproved == true) {
+                            handleRemoteVolumeSync(context, json)
+                        }
+                    }
+                    "SYNC_TICK" -> {
+                        if (session?.isApproved == true) {
+                            handleRemoteSyncTick(context, json)
                         }
                     }
                     "STOP_SYNC" -> {
@@ -482,9 +672,25 @@ object MultiRoomAudioManager {
         val youtubeUrl = json.optString("youtubeUrl").ifBlank { null }
         val directUrl = json.optString("directUrl").ifBlank { null }
         val startAtPrimaryMs = json.optLong("startAtPrimaryMs", System.currentTimeMillis())
-        val offsetMs = json.optLong("clockOffsetMs", 0L)
-        val localTargetStartMs = startAtPrimaryMs + offsetMs
+        val initialPosMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
+        val offsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
+        val latencyOffset = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
+        receiverClockOffsetMs = offsetMs
+        receiverLatencyOffsetMs = latencyOffset
+        receiverLastCardReciter = reciterId
+        receiverLastCardSurah = surahNumber
+        receiverLastCardTitle = title
+        receiverLastCardId = cardId
+        receiverLastDirectUrl = directUrl
 
+        if (json.has("volumeRatio")) {
+            val volRatio = json.optDouble("volumeRatio", 0.75).toFloat()
+            val trim = json.optDouble("volumeTrim", receiverVolumeTrim.toDouble()).toFloat()
+            receiverVolumeTrim = trim
+            applyStreamVolumeOnReceiver(context, volRatio, trim)
+        }
+
+        val localTargetStartMs = startAtPrimaryMs + offsetMs + latencyOffset
         _lastSyncLabel.value = title ?: "تلاوة متزامنة"
         QuranAudioPlayer.playAudioScheduled(
             context = context,
@@ -496,12 +702,97 @@ object MultiRoomAudioManager {
             startAtEpochMs = localTargetStartMs,
             shouldSync = false,
             fromMultiRoom = true,
+            directUrl = directUrl,
+            initialPositionMs = initialPosMs
+        )
+    }
+
+    private fun handleRemotePauseSync(json: JSONObject) {
+        val posMs = json.optLong("positionMs", -1L)
+        QuranAudioPlayer.pauseAudio(fromMultiRoom = true, seekToMs = if (posMs >= 0L) posMs else null)
+    }
+
+    private fun handleRemoteResumeSync(json: JSONObject) {
+        val posMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
+        val startAtPrimaryMs = json.optLong("startAtPrimaryMs", System.currentTimeMillis())
+        val offsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
+        val latencyOffset = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
+        receiverClockOffsetMs = offsetMs
+        receiverLatencyOffsetMs = latencyOffset
+        val localTargetStartMs = startAtPrimaryMs + offsetMs + latencyOffset
+        QuranAudioPlayer.resumeScheduledFromMultiRoom(posMs, localTargetStartMs)
+    }
+
+    private fun handleRemoteSeekSync(json: JSONObject) {
+        val posMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
+        val isPlaying = json.optBoolean("isPlaying", true)
+        val startAtPrimaryMs = json.optLong("startAtPrimaryMs", System.currentTimeMillis())
+        val offsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
+        val latencyOffset = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
+        receiverClockOffsetMs = offsetMs
+        receiverLatencyOffsetMs = latencyOffset
+        val localTargetStartMs = startAtPrimaryMs + offsetMs + latencyOffset
+        QuranAudioPlayer.seekScheduledFromMultiRoom(posMs, isPlaying, localTargetStartMs)
+    }
+
+    private fun handleRemoteVolumeSync(context: Context, json: JSONObject) {
+        val ratio = json.optDouble("volumeRatio", 0.75).toFloat()
+        val trim = json.optDouble("volumeTrim", receiverVolumeTrim.toDouble()).toFloat()
+        receiverVolumeTrim = trim
+        applyStreamVolumeOnReceiver(context, ratio, trim)
+    }
+
+    private fun applyStreamVolumeOnReceiver(context: Context, masterRatio: Float, trim: Float) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            val target = computeReceiverStreamVolume(masterRatio, trim, maxVol)
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0)
+        } catch (_: Throwable) {}
+    }
+
+    private fun handleRemoteSyncTick(context: Context, json: JSONObject) {
+        val isPlaying = json.optBoolean("isPlaying", false)
+        val primaryPosMs = json.optLong("positionMs", 0L).coerceAtLeast(0L)
+        val primaryEpochMs = json.optLong("primaryEpochMs", System.currentTimeMillis())
+        val offsetMs = json.optLong("clockOffsetMs", receiverClockOffsetMs)
+        val latencyOffset = json.optLong("latencyOffsetMs", receiverLatencyOffsetMs)
+        receiverClockOffsetMs = offsetMs
+        receiverLatencyOffsetMs = latencyOffset
+
+        if (json.has("volumeRatio")) {
+            val ratio = json.optDouble("volumeRatio", _masterVolumeRatio.value.toDouble()).toFloat()
+            val trim = json.optDouble("volumeTrim", receiverVolumeTrim.toDouble()).toFloat()
+            receiverVolumeTrim = trim
+            applyStreamVolumeOnReceiver(context, ratio, trim)
+        }
+
+        val reciterId = json.optString("reciterId").ifBlank { receiverLastCardReciter }
+        val surahNumber = json.optString("surahNumber").ifBlank { receiverLastCardSurah.orEmpty() }
+        val title = json.optString("title").ifBlank { receiverLastCardTitle }
+        val cardId = json.optString("cardId").ifBlank { receiverLastCardId }
+        val directUrl = json.optString("directUrl").ifBlank { receiverLastDirectUrl }
+
+        val expectedPrimaryNowMs = System.currentTimeMillis() - offsetMs - latencyOffset
+        val elapsedSinceSample = (expectedPrimaryNowMs - primaryEpochMs).coerceIn(0L, 4000L)
+        val expectedPosMs = primaryPosMs + if (isPlaying) elapsedSinceSample else 0L
+
+        QuranAudioPlayer.applyRemoteSyncTick(
+            context = context,
+            isPrimaryPlaying = isPlaying,
+            expectedPositionMs = expectedPosMs,
+            reciterId = reciterId,
+            surahNumber = surahNumber,
+            title = title,
+            cardId = cardId,
             directUrl = directUrl
         )
     }
 
     private fun handleRemoteStopSync() {
         _lastSyncLabel.value = "متوقف"
+        receiverLastCardSurah = null
+        receiverLastDirectUrl = null
         QuranAudioPlayer.stopAudio(shouldSync = false, fromMultiRoom = true)
     }
 
@@ -614,12 +905,17 @@ object MultiRoomAudioManager {
                                 val realId = json.optString("nodeId").ifBlank { node.nodeId }
                                 val realName = json.optString("roomName").ifBlank { node.roomName }
                                 val spk = json.optString("speakerName").ifBlank { "سماعة بلوتوث" }
-                                if (realId != node.nodeId) {
-                                    primarySockets.remove(node.nodeId)
-                                    primarySockets[realId] = session
+                                val oldId = session.remoteId
+                                session.remoteId = realId
+                                session.remoteName = realName
+                                if (realId != oldId) {
+                                    primarySockets.remove(oldId)
                                 }
+                                primarySockets[realId] = session
                                 removePendingNode(node.nodeId)
                                 removePendingNode(realId)
+                                val savedTrim = getSavedVolumeTrim(context, realId)
+                                val savedLat = getSavedLatencyOffset(context, realId)
                                 upsertConnectedReceiver(
                                     ConnectedReceiverNode(
                                         nodeId = realId,
@@ -629,12 +925,22 @@ object MultiRoomAudioManager {
                                         port = node.port,
                                         isLocalLan = true,
                                         rttMs = 0L,
-                                        clockOffsetMs = 0L
+                                        clockOffsetMs = 0L,
+                                        volumeTrim = savedTrim,
+                                        latencyOffsetMs = savedLat
                                     )
                                 )
+                                onPrimaryReceiversActive(context)
                                 startForegroundServiceSafe(context, "متصل بـ ${_connectedReceivers.value.size} جهاز نقطة اتصال")
-                                // Fire immediate NTP ping burst for tight sync
-                                sendPingTo(realId)
+                                // Fire rapid NTP ping burst for millisecond clock lock, then auto-sync current playback
+                                scope.launch {
+                                    repeat(5) {
+                                        sendPingTo(realId)
+                                        delay(120L)
+                                    }
+                                    sendVolumeToReceiver(realId, _masterVolumeRatio.value, savedTrim)
+                                    syncCurrentPlaybackStateToNode(realId)
+                                }
                             }
                             "PAIR_REJECTED" -> {
                                 removePendingNode(node.nodeId)
@@ -749,19 +1055,27 @@ object MultiRoomAudioManager {
         title: String?,
         cardId: String?,
         youtubeUrl: String?,
-        directUrl: String? = null
+        directUrl: String? = null,
+        initialPositionMs: Long = 0L
     ): Long? {
         val receivers = _connectedReceivers.value
         if (receivers.isEmpty()) return null
+
+        primaryLastReciter = reciterId
+        primaryLastSurah = surahNumber
+        primaryLastTitle = title
+        primaryLastCardId = cardId
+        primaryLastDirectUrl = directUrl
 
         val maxRtt = receivers.maxOfOrNull { it.rttMs.coerceAtLeast(0L) } ?: 0L
         val hasInternetOnly = receivers.any { !it.isLocalLan }
         val leadTimeMs = computeScheduledLeadTimeMs(maxRtt, hasInternetOnly)
         val startAtPrimaryMs = System.currentTimeMillis() + leadTimeMs
+        val volRatio = _masterVolumeRatio.value
         _lastSyncLabel.value = title ?: "تلاوة متزامنة"
 
-        scope.launch {
-            receivers.forEach { rx ->
+        receivers.forEach { rx ->
+            scope.launch {
                 val payload = JSONObject().apply {
                     put("msgId", UUID.randomUUID().toString())
                     put("type", "PLAY_SYNC")
@@ -771,45 +1085,184 @@ object MultiRoomAudioManager {
                     put("cardId", cardId ?: "")
                     put("youtubeUrl", youtubeUrl ?: "")
                     put("directUrl", directUrl ?: "")
+                    put("positionMs", initialPositionMs)
                     put("startAtPrimaryMs", startAtPrimaryMs)
                     put("clockOffsetMs", rx.clockOffsetMs)
+                    put("latencyOffsetMs", rx.latencyOffsetMs)
+                    put("volumeRatio", volRatio.toDouble())
+                    put("volumeTrim", rx.volumeTrim.toDouble())
                     put("ts", System.currentTimeMillis())
                 }
-                val sock = primarySockets[rx.nodeId]
-                if (sock != null && sock.isApproved) {
-                    if (!sock.send(payload)) {
-                        sendFirebaseSignal(rx.nodeId, payload)
-                    }
-                } else {
-                    sendFirebaseSignal(rx.nodeId, payload)
-                }
+                sendPayloadToReceiver(rx, payload)
             }
         }
         return startAtPrimaryMs
     }
 
+    fun broadcastPauseIfPrimary(positionMs: Long) {
+        val receivers = _connectedReceivers.value
+        if (receivers.isEmpty()) return
+        receivers.forEach { rx ->
+            scope.launch {
+                val payload = JSONObject().apply {
+                    put("msgId", UUID.randomUUID().toString())
+                    put("type", "PAUSE_SYNC")
+                    put("positionMs", positionMs.coerceAtLeast(0L))
+                    put("ts", System.currentTimeMillis())
+                }
+                sendPayloadToReceiver(rx, payload)
+            }
+        }
+    }
+
+    fun broadcastResumeIfPrimary(positionMs: Long): Long? {
+        val receivers = _connectedReceivers.value
+        if (receivers.isEmpty()) return null
+        val maxRtt = receivers.maxOfOrNull { it.rttMs.coerceAtLeast(0L) } ?: 0L
+        val hasInternetOnly = receivers.any { !it.isLocalLan }
+        val leadTimeMs = computeScheduledLeadTimeMs(maxRtt, hasInternetOnly)
+        val startAtPrimaryMs = System.currentTimeMillis() + leadTimeMs
+        receivers.forEach { rx ->
+            scope.launch {
+                val payload = JSONObject().apply {
+                    put("msgId", UUID.randomUUID().toString())
+                    put("type", "RESUME_SYNC")
+                    put("positionMs", positionMs.coerceAtLeast(0L))
+                    put("startAtPrimaryMs", startAtPrimaryMs)
+                    put("clockOffsetMs", rx.clockOffsetMs)
+                    put("latencyOffsetMs", rx.latencyOffsetMs)
+                    put("ts", System.currentTimeMillis())
+                }
+                sendPayloadToReceiver(rx, payload)
+            }
+        }
+        return startAtPrimaryMs
+    }
+
+    fun broadcastSeekIfPrimary(positionMs: Long, isPlaying: Boolean): Long? {
+        val receivers = _connectedReceivers.value
+        if (receivers.isEmpty()) return null
+        val maxRtt = receivers.maxOfOrNull { it.rttMs.coerceAtLeast(0L) } ?: 0L
+        val hasInternetOnly = receivers.any { !it.isLocalLan }
+        val leadTimeMs = if (isPlaying) computeScheduledLeadTimeMs(maxRtt, hasInternetOnly) else 0L
+        val startAtPrimaryMs = System.currentTimeMillis() + leadTimeMs
+        receivers.forEach { rx ->
+            scope.launch {
+                val payload = JSONObject().apply {
+                    put("msgId", UUID.randomUUID().toString())
+                    put("type", "SEEK_SYNC")
+                    put("positionMs", positionMs.coerceAtLeast(0L))
+                    put("isPlaying", isPlaying)
+                    put("startAtPrimaryMs", startAtPrimaryMs)
+                    put("clockOffsetMs", rx.clockOffsetMs)
+                    put("latencyOffsetMs", rx.latencyOffsetMs)
+                    put("ts", System.currentTimeMillis())
+                }
+                sendPayloadToReceiver(rx, payload)
+            }
+        }
+        return if (isPlaying) startAtPrimaryMs else null
+    }
+
+    fun broadcastVolumeIfPrimary(volumeRatio: Float) {
+        val receivers = _connectedReceivers.value
+        if (receivers.isEmpty()) return
+        receivers.forEach { rx ->
+            sendVolumeToReceiver(rx.nodeId, volumeRatio, rx.volumeTrim)
+        }
+    }
+
+    private fun sendVolumeToReceiver(nodeId: String, volumeRatio: Float, trim: Float) {
+        val rx = _connectedReceivers.value.firstOrNull { it.nodeId == nodeId } ?: return
+        scope.launch {
+            val payload = JSONObject().apply {
+                put("msgId", UUID.randomUUID().toString())
+                put("type", "VOLUME_SYNC")
+                put("volumeRatio", volumeRatio.toDouble())
+                put("volumeTrim", trim.toDouble())
+                put("ts", System.currentTimeMillis())
+            }
+            sendPayloadToReceiver(rx, payload)
+        }
+    }
+
     fun broadcastStopIfPrimary() {
         val receivers = _connectedReceivers.value
         if (receivers.isEmpty()) return
+        primaryLastSurah = null
+        primaryLastDirectUrl = null
         _lastSyncLabel.value = "متوقف"
-        scope.launch {
-            receivers.forEach { rx ->
+        receivers.forEach { rx ->
+            scope.launch {
                 val payload = JSONObject().apply {
                     put("msgId", UUID.randomUUID().toString())
                     put("type", "STOP_SYNC")
                     put("ts", System.currentTimeMillis())
                 }
-                val sock = primarySockets[rx.nodeId]
-                if (sock != null && sock.isApproved) {
-                    if (!sock.send(payload)) {
-                        sendFirebaseSignal(rx.nodeId, payload)
-                    }
-                } else {
-                    sendFirebaseSignal(rx.nodeId, payload)
-                }
+                sendPayloadToReceiver(rx, payload)
             }
         }
     }
+
+    private fun sendPayloadToReceiver(rx: ConnectedReceiverNode, payload: JSONObject) {
+        val sock = primarySockets[rx.nodeId]
+        if (sock != null && sock.isApproved) {
+            if (!sock.send(payload)) {
+                sendFirebaseSignal(rx.nodeId, payload)
+            }
+        } else {
+            sendFirebaseSignal(rx.nodeId, payload)
+        }
+    }
+
+    fun recordActiveMediaMetadata(
+        reciterId: String?,
+        surahNumber: String,
+        title: String?,
+        cardId: String?,
+        directUrl: String?
+    ) {
+        primaryLastReciter = reciterId
+        primaryLastSurah = surahNumber
+        primaryLastTitle = title
+        primaryLastCardId = cardId
+        primaryLastDirectUrl = directUrl
+    }
+
+    fun syncCurrentPlaybackStateToNode(nodeId: String) {
+        val rx = _connectedReceivers.value.firstOrNull { it.nodeId == nodeId } ?: return
+        val surah = primaryLastSurah ?: return
+        QuranAudioPlayer.getSyncSnapshot { isPlaying, posMs, _ ->
+            val maxRtt = rx.rttMs.coerceAtLeast(0L)
+            val leadTimeMs = if (isPlaying) computeScheduledLeadTimeMs(maxRtt, !rx.isLocalLan) else 0L
+            val startAtPrimaryMs = System.currentTimeMillis() + leadTimeMs
+            scope.launch {
+                val payload = JSONObject().apply {
+                    put("msgId", UUID.randomUUID().toString())
+                    put("type", if (isPlaying) "PLAY_SYNC" else "PAUSE_SYNC")
+                    put("reciterId", primaryLastReciter ?: "")
+                    put("surahNumber", surah)
+                    put("title", primaryLastTitle ?: "")
+                    put("cardId", primaryLastCardId ?: "")
+                    put("directUrl", primaryLastDirectUrl ?: "")
+                    put("positionMs", posMs.coerceAtLeast(0L))
+                    put("startAtPrimaryMs", startAtPrimaryMs)
+                    put("clockOffsetMs", rx.clockOffsetMs)
+                    put("latencyOffsetMs", rx.latencyOffsetMs)
+                    put("volumeRatio", _masterVolumeRatio.value.toDouble())
+                    put("volumeTrim", rx.volumeTrim.toDouble())
+                    put("ts", System.currentTimeMillis())
+                }
+                sendPayloadToReceiver(rx, payload)
+            }
+        }
+    }
+
+    @Volatile private var primaryLastReciter: String? = null
+    @Volatile private var primaryLastSurah: String? = null
+    @Volatile private var primaryLastTitle: String? = null
+    @Volatile private var primaryLastCardId: String? = null
+    @Volatile private var primaryLastDirectUrl: String? = null
 
     // =========================================================
     // LAN DISCOVERY (NSD + UDP BEACON)
@@ -937,27 +1390,7 @@ object MultiRoomAudioManager {
                 override fun onServiceFound(service: NsdServiceInfo) {
                     if (!service.serviceType.contains("_quranroom")) return
                     if (service.serviceName.endsWith(myNodeId.takeLast(5))) return
-                    try {
-                        @Suppress("DEPRECATION")
-                        mgr.resolveService(service, object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {}
-                            override fun onServiceResolved(resolved: NsdServiceInfo) {
-                                @Suppress("DEPRECATION")
-                                val hostIp = resolved.host?.hostAddress ?: return
-                                upsertDiscoveredNode(
-                                    DiscoveredHotspotNode(
-                                        nodeId = resolved.serviceName,
-                                        roomName = "نقطة اتصال (${hostIp.substringAfterLast('.')})",
-                                        speakerName = "سماعة بلوتوث",
-                                        ipAddress = hostIp,
-                                        port = resolved.port,
-                                        isLocalLan = true,
-                                        lastSeenMs = System.currentTimeMillis()
-                                    )
-                                )
-                            }
-                        })
-                    } catch (_: Throwable) {}
+                    enqueueNsdResolve(mgr, service)
                 }
                 override fun onServiceLost(service: NsdServiceInfo) {}
                 override fun onDiscoveryStopped(serviceType: String) {}
@@ -971,12 +1404,68 @@ object MultiRoomAudioManager {
         }
     }
 
+    private fun enqueueNsdResolve(mgr: NsdManager, service: NsdServiceInfo) {
+        synchronized(nsdResolveQueue) {
+            if (nsdResolveQueue.none { it.serviceName == service.serviceName }) {
+                nsdResolveQueue.addLast(service)
+            }
+        }
+        drainNextNsdResolve(mgr)
+    }
+
+    private fun drainNextNsdResolve(mgr: NsdManager) {
+        val next = synchronized(nsdResolveQueue) {
+            if (isResolvingNsd || nsdResolveQueue.isEmpty()) return
+            isResolvingNsd = true
+            nsdResolveQueue.removeFirst()
+        }
+        try {
+            @Suppress("DEPRECATION")
+            mgr.resolveService(next, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    isResolvingNsd = false
+                    drainNextNsdResolve(mgr)
+                }
+
+                override fun onServiceResolved(resolved: NsdServiceInfo) {
+                    try {
+                        @Suppress("DEPRECATION")
+                        val hostIp = resolved.host?.hostAddress
+                        if (!hostIp.isNullOrBlank()) {
+                            upsertDiscoveredNode(
+                                DiscoveredHotspotNode(
+                                    nodeId = resolved.serviceName,
+                                    roomName = "نقطة اتصال (${hostIp.substringAfterLast('.')})",
+                                    speakerName = "سماعة بلوتوث",
+                                    ipAddress = hostIp,
+                                    port = resolved.port,
+                                    isLocalLan = true,
+                                    lastSeenMs = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    } finally {
+                        isResolvingNsd = false
+                        drainNextNsdResolve(mgr)
+                    }
+                }
+            })
+        } catch (_: Throwable) {
+            isResolvingNsd = false
+            drainNextNsdResolve(mgr)
+        }
+    }
+
     private fun stopNsdDiscovery() {
         val listener = nsdDiscoveryListener ?: return
         try {
             nsdManager?.stopServiceDiscovery(listener)
         } catch (_: Throwable) {}
         nsdDiscoveryListener = null
+        synchronized(nsdResolveQueue) {
+            nsdResolveQueue.clear()
+            isResolvingNsd = false
+        }
     }
 
     // =========================================================
@@ -1091,6 +1580,8 @@ object MultiRoomAudioManager {
                         val room = json.optString("roomName").ifBlank { "نقطة اتصال" }
                         val spk = json.optString("speakerName").ifBlank { "سماعة الهاتف" }
                         removePendingNode(nodeId)
+                        val savedTrim = getSavedVolumeTrim(context, nodeId)
+                        val savedLat = getSavedLatencyOffset(context, nodeId)
                         upsertConnectedReceiver(
                             ConnectedReceiverNode(
                                 nodeId = nodeId,
@@ -1100,9 +1591,14 @@ object MultiRoomAudioManager {
                                 port = 0,
                                 isLocalLan = false,
                                 rttMs = 0L,
-                                clockOffsetMs = 0L
+                                clockOffsetMs = 0L,
+                                volumeTrim = savedTrim,
+                                latencyOffsetMs = savedLat
                             )
                         )
+                        onPrimaryReceiversActive(context)
+                        sendVolumeToReceiver(nodeId, _masterVolumeRatio.value, savedTrim)
+                        syncCurrentPlaybackStateToNode(nodeId)
                     }
                     "PAIR_REJECTED" -> {
                         val nodeId = json.optString("nodeId")
@@ -1111,6 +1607,21 @@ object MultiRoomAudioManager {
                     }
                     "PLAY_SYNC" -> if (_isHotspotActive.value) {
                         handleRemotePlaySync(context, json)
+                    }
+                    "PAUSE_SYNC" -> if (_isHotspotActive.value) {
+                        handleRemotePauseSync(json)
+                    }
+                    "RESUME_SYNC" -> if (_isHotspotActive.value) {
+                        handleRemoteResumeSync(json)
+                    }
+                    "SEEK_SYNC" -> if (_isHotspotActive.value) {
+                        handleRemoteSeekSync(json)
+                    }
+                    "VOLUME_SYNC" -> if (_isHotspotActive.value) {
+                        handleRemoteVolumeSync(context, json)
+                    }
+                    "SYNC_TICK" -> if (_isHotspotActive.value) {
+                        handleRemoteSyncTick(context, json)
                     }
                     "STOP_SYNC" -> if (_isHotspotActive.value) {
                         handleRemoteStopSync()
@@ -1143,11 +1654,17 @@ object MultiRoomAudioManager {
     // STATE HELPERS & KEEP-ALIVE
     // =========================================================
 
+    private fun onPrimaryReceiversActive(context: Context) {
+        registerPrimaryVolumeWatcher(context)
+        if (pingJob?.isActive != true) startPingLoop()
+        if (syncTickJob?.isActive != true) startSyncTickLoop()
+    }
+
     private fun startPingLoop() {
         pingJob?.cancel()
         pingJob = scope.launch {
             while (isActive) {
-                delay(2800L)
+                delay(2400L)
                 _connectedReceivers.value.filter { it.isLocalLan }.forEach { rx ->
                     sendPingTo(rx.nodeId)
                 }
@@ -1155,15 +1672,57 @@ object MultiRoomAudioManager {
         }
     }
 
+    private fun startSyncTickLoop() {
+        syncTickJob?.cancel()
+        syncTickJob = scope.launch {
+            while (isActive) {
+                delay(1200L)
+                val receivers = _connectedReceivers.value
+                if (receivers.isEmpty()) continue
+                val surah = primaryLastSurah ?: continue
+                QuranAudioPlayer.getSyncSnapshot { isPlaying, posMs, _ ->
+                    val primaryEpochMs = System.currentTimeMillis()
+                    val volRatio = _masterVolumeRatio.value
+                    receivers.forEach { rx ->
+                        if (!rx.isLocalLan) return@forEach // Avoid flooding Firebase RTDB every 1.2s
+                        scope.launch {
+                            val payload = JSONObject().apply {
+                                put("type", "SYNC_TICK")
+                                put("isPlaying", isPlaying)
+                                put("positionMs", posMs)
+                                put("primaryEpochMs", primaryEpochMs)
+                                put("clockOffsetMs", rx.clockOffsetMs)
+                                put("latencyOffsetMs", rx.latencyOffsetMs)
+                                put("volumeRatio", volRatio.toDouble())
+                                put("volumeTrim", rx.volumeTrim.toDouble())
+                                put("reciterId", primaryLastReciter ?: "")
+                                put("surahNumber", surah)
+                                put("title", primaryLastTitle ?: "")
+                                put("cardId", primaryLastCardId ?: "")
+                                put("directUrl", primaryLastDirectUrl ?: "")
+                            }
+                            primarySockets[rx.nodeId]?.takeIf { it.isApproved }?.send(payload)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun sendPingTo(nodeId: String) {
         val sock = primarySockets[nodeId] ?: return
-        val lastRtt = _connectedReceivers.value.firstOrNull { it.nodeId == nodeId }?.rttMs ?: -1L
+        val rx = _connectedReceivers.value.firstOrNull { it.nodeId == nodeId }
+        val lastRtt = rx?.rttMs ?: -1L
+        val clockOffset = rx?.clockOffsetMs ?: 0L
+        val latOffset = rx?.latencyOffsetMs ?: 0L
         scope.launch {
             sock.send(
                 JSONObject().apply {
                     put("type", "PING")
                     put("t0", System.currentTimeMillis())
                     put("lastRtt", lastRtt)
+                    put("clockOffsetMs", clockOffset)
+                    put("latencyOffsetMs", latOffset)
                 }
             )
         }
@@ -1201,34 +1760,49 @@ object MultiRoomAudioManager {
     }
 
     private fun upsertConnectedReceiver(node: ConnectedReceiverNode) {
-        val current = _connectedReceivers.value.toMutableList()
-        val idx = current.indexOfFirst { it.nodeId == node.nodeId }
-        if (idx >= 0) current[idx] = node else current.add(node)
-        _connectedReceivers.value = current
-    }
-
-    private fun updateReceiverSyncStats(nodeId: String, rttMs: Long, offsetMs: Long, speakerName: String?) {
-        val current = _connectedReceivers.value.toMutableList()
-        val idx = current.indexOfFirst { it.nodeId == nodeId }
-        if (idx >= 0) {
-            val prev = current[idx]
-            val bestRtt = if (rttMs < prev.bestRttMs) rttMs else prev.bestRttMs
-            val chosenOffset = if (rttMs <= prev.bestRttMs + 8L) offsetMs else prev.clockOffsetMs
-            current[idx] = prev.copy(
-                rttMs = rttMs,
-                bestRttMs = bestRtt,
-                clockOffsetMs = chosenOffset,
-                speakerName = speakerName ?: prev.speakerName
-            )
+        synchronized(receiversLock) {
+            val current = _connectedReceivers.value.toMutableList()
+            val idx = current.indexOfFirst { it.nodeId == node.nodeId }
+            if (idx >= 0) current[idx] = node else current.add(node)
             _connectedReceivers.value = current
         }
     }
 
+    private fun updateReceiverSyncStats(nodeId: String, rttMs: Long, offsetMs: Long, speakerName: String?) {
+        synchronized(receiversLock) {
+            val current = _connectedReceivers.value.toMutableList()
+            val idx = current.indexOfFirst { it.nodeId == nodeId }
+            if (idx >= 0) {
+                val prev = current[idx]
+                // Gently relax old bestRttMs so Wi-Fi shifts stay tracked cleanly
+                val baselineBest = if (prev.bestRttMs == Long.MAX_VALUE) rttMs else prev.bestRttMs
+                val newBest = if (rttMs < baselineBest) rttMs else baselineBest + ((rttMs - baselineBest) / 16L)
+                val chosenOffset = if (rttMs <= baselineBest + 12L) offsetMs else {
+                    (prev.clockOffsetMs * 3L + offsetMs) / 4L
+                }
+                current[idx] = prev.copy(
+                    rttMs = rttMs,
+                    bestRttMs = newBest,
+                    clockOffsetMs = chosenOffset,
+                    speakerName = speakerName ?: prev.speakerName
+                )
+                _connectedReceivers.value = current
+            }
+        }
+    }
+
     private fun removeConnectedReceiver(nodeId: String) {
-        _connectedReceivers.value = _connectedReceivers.value.filterNot { it.nodeId == nodeId }
+        synchronized(receiversLock) {
+            _connectedReceivers.value = _connectedReceivers.value.filterNot { it.nodeId == nodeId }
+        }
         if (_connectedReceivers.value.isEmpty() && !_isHotspotActive.value) {
+            syncTickJob?.cancel(); syncTickJob = null
+            pingJob?.cancel(); pingJob = null
+            appContext?.let {
+                unregisterPrimaryVolumeWatcher(it)
+                stopForegroundServiceSafe(it)
+            }
             _role.value = MultiRoomRole.IDLE
-            appContext?.let { stopForegroundServiceSafe(it) }
         }
     }
 

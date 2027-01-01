@@ -36,6 +36,15 @@ object QuranAudioPlayer {
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    private val _isPaused = MutableStateFlow(false)
+    val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
+
+    private val _currentPositionMs = MutableStateFlow(0L)
+    val currentPositionMs: StateFlow<Long> = _currentPositionMs.asStateFlow()
+
+    private val _durationMs = MutableStateFlow(0L)
+    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+
     private val _lastPlaybackError = MutableStateFlow<String?>(null)
     val lastPlaybackError: StateFlow<String?> = _lastPlaybackError.asStateFlow()
 
@@ -52,6 +61,7 @@ object QuranAudioPlayer {
             _onPlaybackStateChanged = { isPlaying, title, cardId ->
                 playingCardId = if (isPlaying) cardId else null
                 _isPlaying.value = isPlaying
+                if (!isPlaying) _isPaused.value = false
                 _currentPlayingTitle.value = if (isPlaying) title else null
                 _currentPlayingCardId.value = if (isPlaying) cardId else null
                 value?.invoke(isPlaying, title, cardId)
@@ -75,31 +85,291 @@ object QuranAudioPlayer {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var scheduledStartRunnable: Runnable? = null
     private var currentScheduledStartMs: Long? = null
+    private var pendingReadyStartMs: Long? = null
+    private var pendingReadyBasePosMs: Long = 0L
+    private var lastSyncTickRecoveryMs: Long = 0L
+    private var positionPollRunnable: Runnable? = null
+    @Volatile
+    private var externalAutoBroadcastSuppressUntilMs: Long = 0L
+
+    fun suppressExternalAutoBroadcast(durationMs: Long = 800L) {
+        externalAutoBroadcastSuppressUntilMs = maxOf(
+            externalAutoBroadcastSuppressUntilMs,
+            System.currentTimeMillis() + durationMs
+        )
+    }
+
+    fun isExternalAutoBroadcastSuppressed(): Boolean {
+        return System.currentTimeMillis() < externalAutoBroadcastSuppressUntilMs
+    }
+
+    private fun startPositionPolling() {
+        stopPositionPolling()
+        val r = object : Runnable {
+            override fun run() {
+                val p = controller
+                if (p != null && (_isPlaying.value || _isPaused.value)) {
+                    _currentPositionMs.value = p.currentPosition.coerceAtLeast(0L)
+                    val dur = p.duration
+                    _durationMs.value = if (dur > 0L) dur else 0L
+                    mainHandler.postDelayed(this, 450L)
+                }
+            }
+        }
+        positionPollRunnable = r
+        mainHandler.post(r)
+    }
+
+    private fun stopPositionPolling() {
+        positionPollRunnable?.let { mainHandler.removeCallbacks(it) }
+        positionPollRunnable = null
+    }
 
     private fun cancelScheduledStart() {
         scheduledStartRunnable?.let { mainHandler.removeCallbacks(it) }
         scheduledStartRunnable = null
         currentScheduledStartMs = null
+        pendingReadyStartMs = null
+        pendingReadyBasePosMs = 0L
     }
 
-    private fun applyScheduledStart(player: MediaController, startAtEpochMs: Long?) {
+    private fun armScheduledStartOnReady(player: MediaController, startAtEpochMs: Long?, basePosMs: Long = 0L) {
         cancelScheduledStart()
-        val delayMs = if (startAtEpochMs != null) startAtEpochMs - System.currentTimeMillis() else 0L
-        if (startAtEpochMs == null || delayMs <= 20L) {
+        if (startAtEpochMs == null) {
+            if (basePosMs > 0L) player.seekTo(basePosMs)
+            player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
             player.playWhenReady = true
+            startPositionPolling()
             return
         }
-        currentScheduledStartMs = startAtEpochMs
+        player.playWhenReady = false
+        pendingReadyStartMs = startAtEpochMs
+        pendingReadyBasePosMs = basePosMs.coerceAtLeast(0L)
+        if (player.playbackState == Player.STATE_READY) {
+            commitScheduledStartWhenReady(player)
+        }
+    }
+
+    private fun commitScheduledStartWhenReady(player: MediaController) {
+        val targetStartMs = pendingReadyStartMs ?: return
+        val basePosMs = pendingReadyBasePosMs
+        pendingReadyStartMs = null
+        pendingReadyBasePosMs = 0L
+
+        val remainingMs = targetStartMs - System.currentTimeMillis()
+        player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
+        if (remainingMs <= 25L) {
+            val lateMs = (-remainingMs).coerceAtLeast(0L)
+            val seekTarget = basePosMs + lateMs
+            suppressExternalAutoBroadcast(900L)
+            if (seekTarget > 0L) player.seekTo(seekTarget)
+            player.playWhenReady = true
+            _isPaused.value = false
+            startPositionPolling()
+            return
+        }
+
+        suppressExternalAutoBroadcast(remainingMs + 500L)
+        if (basePosMs > 0L) player.seekTo(basePosMs)
+        currentScheduledStartMs = targetStartMs
         player.playWhenReady = false
         val runnable = Runnable {
-            if (currentScheduledStartMs == startAtEpochMs) {
+            if (currentScheduledStartMs == targetStartMs) {
                 currentScheduledStartMs = null
                 scheduledStartRunnable = null
+                suppressExternalAutoBroadcast(700L)
+                player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
                 player.playWhenReady = true
+                _isPaused.value = false
+                startPositionPolling()
             }
         }
         scheduledStartRunnable = runnable
-        mainHandler.postDelayed(runnable, delayMs)
+        mainHandler.postDelayed(runnable, remainingMs)
+    }
+
+    fun getSyncSnapshot(onResult: (isPlaying: Boolean, positionMs: Long, durationMs: Long) -> Unit) {
+        val run = {
+            val p = controller
+            val active = p != null && p.isPlaying && !_isPaused.value
+            val pos = p?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            val dur = p?.duration?.takeIf { it > 0L } ?: 0L
+            onResult(active, pos, dur)
+        }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { run() }
+        } else {
+            run()
+        }
+    }
+
+    fun pauseAudio(fromMultiRoom: Boolean = false, seekToMs: Long? = null) {
+        val run = {
+            cancelScheduledStart()
+            val p = controller
+            if (p != null) {
+                val pos = seekToMs ?: p.currentPosition.coerceAtLeast(0L)
+                suppressExternalAutoBroadcast(800L)
+                if (seekToMs != null && seekToMs >= 0L) p.seekTo(seekToMs)
+                p.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
+                p.playWhenReady = false
+                _isPaused.value = true
+                _currentPositionMs.value = pos
+                if (!fromMultiRoom) {
+                    MultiRoomAudioManager.broadcastPauseIfPrimary(pos)
+                }
+            }
+        }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { run() }
+        } else {
+            run()
+        }
+    }
+
+    fun resumeAudio(fromMultiRoom: Boolean = false) {
+        val run = {
+            val p = controller
+            if (p != null) {
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                _isPaused.value = false
+                suppressExternalAutoBroadcast(900L)
+                if (!fromMultiRoom && MultiRoomAudioManager.hasConnectedReceivers()) {
+                    val startAt = MultiRoomAudioManager.broadcastResumeIfPrimary(pos)
+                    armScheduledStartOnReady(p, startAt, pos)
+                } else {
+                    p.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
+                    p.playWhenReady = true
+                    startPositionPolling()
+                }
+            }
+        }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { run() }
+        } else {
+            run()
+        }
+    }
+
+    fun resumeScheduledFromMultiRoom(positionMs: Long, startAtEpochMs: Long) {
+        mainHandler.post {
+            val p = controller ?: return@post
+            _isPaused.value = false
+            suppressExternalAutoBroadcast(1200L)
+            armScheduledStartOnReady(p, startAtEpochMs, positionMs.coerceAtLeast(0L))
+        }
+    }
+
+    fun seekToPosition(positionMs: Long, fromMultiRoom: Boolean = false) {
+        val cleanPos = positionMs.coerceAtLeast(0L)
+        val run = {
+            val p = controller
+            if (p != null) {
+                _currentPositionMs.value = cleanPos
+                suppressExternalAutoBroadcast(900L)
+                val shouldKeepPlaying = !_isPaused.value && _isPlaying.value
+                if (!fromMultiRoom && MultiRoomAudioManager.hasConnectedReceivers()) {
+                    val startAt = MultiRoomAudioManager.broadcastSeekIfPrimary(cleanPos, shouldKeepPlaying)
+                    if (shouldKeepPlaying && startAt != null) {
+                        armScheduledStartOnReady(p, startAt, cleanPos)
+                    } else {
+                        cancelScheduledStart()
+                        p.seekTo(cleanPos)
+                        p.playWhenReady = false
+                    }
+                } else {
+                    p.seekTo(cleanPos)
+                    if (shouldKeepPlaying) p.playWhenReady = true
+                }
+            }
+        }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { run() }
+        } else {
+            run()
+        }
+    }
+
+    fun seekScheduledFromMultiRoom(positionMs: Long, isPlaying: Boolean, startAtEpochMs: Long) {
+        mainHandler.post {
+            val p = controller ?: return@post
+            val cleanPos = positionMs.coerceAtLeast(0L)
+            _currentPositionMs.value = cleanPos
+            _isPaused.value = !isPlaying
+            if (isPlaying) {
+                armScheduledStartOnReady(p, startAtEpochMs, cleanPos)
+            } else {
+                cancelScheduledStart()
+                p.seekTo(cleanPos)
+                p.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
+                p.playWhenReady = false
+            }
+        }
+    }
+
+    fun applyRemoteSyncTick(
+        context: Context,
+        isPrimaryPlaying: Boolean,
+        expectedPositionMs: Long,
+        reciterId: String?,
+        surahNumber: String,
+        title: String?,
+        cardId: String?,
+        directUrl: String?
+    ) {
+        mainHandler.post {
+            // Do not fight a scheduled start that is still waiting to fire
+            if (pendingReadyStartMs != null || currentScheduledStartMs != null) return@post
+            val p = controller
+            if (p == null || p.mediaItemCount == 0 || (!_isPlaying.value && !_isPaused.value)) {
+                val now = System.currentTimeMillis()
+                if (isPrimaryPlaying && surahNumber.isNotBlank() && now - lastSyncTickRecoveryMs > 3500L) {
+                    lastSyncTickRecoveryMs = now
+                    playAudioScheduled(
+                        context = context,
+                        reciterId = reciterId,
+                        surahNumber = surahNumber,
+                        title = title,
+                        cardId = cardId,
+                        startAtEpochMs = now,
+                        shouldSync = false,
+                        fromMultiRoom = true,
+                        directUrl = directUrl,
+                        initialPositionMs = expectedPositionMs.coerceAtLeast(0L)
+                    )
+                }
+                return@post
+            }
+            if (!isPrimaryPlaying) {
+                if (p.isPlaying) pauseAudio(fromMultiRoom = true, seekToMs = expectedPositionMs)
+                return@post
+            }
+            if (_isPaused.value || !p.playWhenReady) {
+                _isPaused.value = false
+                p.seekTo(expectedPositionMs.coerceAtLeast(0L))
+                p.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
+                p.playWhenReady = true
+                return@post
+            }
+            if (p.playbackState != Player.STATE_READY) return@post
+
+            val driftMs = expectedPositionMs - p.currentPosition
+            val (action, speed) = MultiRoomAudioManager.computeDriftCorrection(driftMs)
+            when (action) {
+                DriftAction.HARD_SEEK -> {
+                    p.seekTo(expectedPositionMs.coerceAtLeast(0L))
+                    p.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
+                }
+                DriftAction.SPEED_UP, DriftAction.SLOW_DOWN -> {
+                    p.setPlaybackParameters(androidx.media3.common.PlaybackParameters(speed))
+                }
+                DriftAction.LOCKED -> {
+                    if (p.playbackParameters.speed != 1.0f) {
+                        p.setPlaybackParameters(androidx.media3.common.PlaybackParameters(1.0f))
+                    }
+                }
+            }
+        }
     }
 
     fun getSurahName(number: Int): String {
@@ -397,15 +667,16 @@ object QuranAudioPlayer {
         startAtEpochMs: Long,
         shouldSync: Boolean = false,
         fromMultiRoom: Boolean = true,
-        directUrl: String? = null
+        directUrl: String? = null,
+        initialPositionMs: Long = 0L
     ) {
         val appContext = context.applicationContext
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                playAudioInternal(appContext, reciterId, surahNumber, title, cardId, youtubeUrl, shouldSync, startAtEpochMs, fromMultiRoom, directUrl)
+                playAudioInternal(appContext, reciterId, surahNumber, title, cardId, youtubeUrl, shouldSync, startAtEpochMs, fromMultiRoom, directUrl, initialPositionMs)
             }
         } else {
-            playAudioInternal(appContext, reciterId, surahNumber, title, cardId, youtubeUrl, shouldSync, startAtEpochMs, fromMultiRoom, directUrl)
+            playAudioInternal(appContext, reciterId, surahNumber, title, cardId, youtubeUrl, shouldSync, startAtEpochMs, fromMultiRoom, directUrl, initialPositionMs)
         }
     }
 
@@ -420,12 +691,21 @@ object QuranAudioPlayer {
         shouldSync: Boolean = true,
         startAtEpochMs: Long? = null,
         fromMultiRoom: Boolean = false,
-        directUrl: String? = null
+        directUrl: String? = null,
+        initialPositionMs: Long = 0L
     ) {
         cancelScheduledStart()
+        suppressExternalAutoBroadcast(1200L)
+        _isPaused.value = false
+        _currentPositionMs.value = initialPositionMs.coerceAtLeast(0L)
+        val resolvedDirectUrl = if (!fromMultiRoom) {
+            resolveBroadcastDirectUrl(context, reciterId, surahNumber, youtubeUrl)
+        } else directUrl
+        if (!fromMultiRoom) {
+            MultiRoomAudioManager.recordActiveMediaMetadata(reciterId, surahNumber, title, cardId, resolvedDirectUrl)
+        }
         val effectiveStartAtMs: Long? = if (!fromMultiRoom && MultiRoomAudioManager.hasConnectedReceivers()) {
-            val resolvedDirectUrl = resolveBroadcastDirectUrl(context, reciterId, surahNumber, youtubeUrl)
-            MultiRoomAudioManager.broadcastPlayIfPrimary(reciterId, surahNumber, title, cardId, youtubeUrl, resolvedDirectUrl)
+            MultiRoomAudioManager.broadcastPlayIfPrimary(reciterId, surahNumber, title, cardId, youtubeUrl, resolvedDirectUrl, initialPositionMs)
         } else {
             startAtEpochMs
         }
@@ -452,11 +732,14 @@ object QuranAudioPlayer {
                                 val mediaItem = createMediaItem(localFile.toURI().toString(), title, reciterId)
                                 player.setMediaItem(mediaItem)
                                 player.prepare()
-                                applyScheduledStart(player, effectiveStartAtMs)
+                                armScheduledStartOnReady(player, effectiveStartAtMs, initialPositionMs)
                                 
                                 currentListener = object : Player.Listener {
                                     override fun onPlaybackStateChanged(playbackState: Int) {
-                                        if (playbackState == Player.STATE_ENDED) {
+                                        if (playbackState == Player.STATE_READY) {
+                                            _durationMs.value = player.duration.takeIf { it > 0L } ?: 0L
+                                            commitScheduledStartWhenReady(player)
+                                        } else if (playbackState == Player.STATE_ENDED) {
                                             QuranAudioPlayer.onPlaybackStateChanged?.invoke(false, title, cardId)
                                             if (shouldSync) SyncManager.publishState(context, "completed", title, cardId, reciterId, surahNumber, youtubeUrl)
                                             QuranAudioPlayer.onPlaybackCompleted?.invoke()
@@ -684,11 +967,15 @@ object QuranAudioPlayer {
                         
                         player.setMediaItems(mediaItems)
                         player.prepare()
-                        applyScheduledStart(player, effectiveStartAtMs)
                         
                         currentListener = object : Player.Listener {
                             override fun onPlaybackStateChanged(playbackState: Int) {
-                                if (playbackState == Player.STATE_ENDED) {
+                                if (playbackState == Player.STATE_READY) {
+                                    _durationMs.value = player.duration.takeIf { it > 0L } ?: 0L
+                                    commitScheduledStartWhenReady(player)
+                                } else if (playbackState == Player.STATE_ENDED) {
+                                    stopPositionPolling()
+                                    _isPaused.value = false
                                     QuranAudioPlayer.onPlaybackStateChanged?.invoke(false, title, cardId)
                                     if (shouldSync) SyncManager.publishState(context, "completed", title, cardId, reciterId, surahNumber, youtubeUrl)
                                     QuranAudioPlayer.onPlaybackCompleted?.invoke()
@@ -718,11 +1005,13 @@ object QuranAudioPlayer {
                                     player.clearMediaItems()
                                     player.setMediaItem(createMediaItem(nextUrl, title, reciterId))
                                     player.prepare()
-                                    player.playWhenReady = true
+                                    armScheduledStartOnReady(player, effectiveStartAtMs, initialPositionMs)
                                     return
                                 }
                                 _lastPlaybackError.value = "تعذر الاتصال بخادم الصوت لتشغيل ($title)."
                                 Toast.makeText(context, "تعذر تشغيل الصوت حالياً، يرجى التحقق من اتصال الإنترنت.", Toast.LENGTH_SHORT).show()
+                                stopPositionPolling()
+                                _isPaused.value = false
                                 QuranAudioPlayer.onPlaybackStateChanged?.invoke(false, title, cardId)
                                 if (shouldSync) SyncManager.publishState(context, "stop", title, cardId, reciterId, surahNumber, youtubeUrl)
                                 player.stop()
@@ -730,6 +1019,7 @@ object QuranAudioPlayer {
                             }
                         }
                         player.addListener(currentListener!!)
+                        armScheduledStartOnReady(player, effectiveStartAtMs, initialPositionMs)
                     } catch (e: Exception) {
                         Toast.makeText(context, "فشل تشغيل الصوت: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
                     }
@@ -1000,6 +1290,10 @@ object QuranAudioPlayer {
     
     private fun stopAudioInternal(shouldSync: Boolean, fromMultiRoom: Boolean = false) {
         cancelScheduledStart()
+        stopPositionPolling()
+        _isPaused.value = false
+        _currentPositionMs.value = 0L
+        _durationMs.value = 0L
         _currentQueue.value = emptyList()
         _currentQueueIndex.value = -1
         onPlaybackStateChanged?.invoke(false, null, null)
