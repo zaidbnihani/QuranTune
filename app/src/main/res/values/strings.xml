@@ -14,4 +14,19 @@
     <string name="no_cards_desc">انقر على الزر (+) لإضافة أول بطاقة مخصصة لتشغيل وتفعيل التلاوات.</string>
     <string name="hotspot_mode_title">تحويل هذا الجهاز إلى نقطة اتصال</string>
     <string name="hotspot_connect_title">توصيل بنقطة اتصال</string>
+    <string name="update_page_title">تحديث التطبيق</string>
+    <string name="update_page_subtitle">التحقق التلقائي من متجر Google Play عبر اسم الحزمة</string>
+    <string name="update_available_title">يتوفر تحديث جديد!</string>
+    <string name="update_available_desc">هناك إصدار أحدث من التطبيق متوفر الآن على متجر Google Play. ننصحك بالتحديث للحصول على آخر التحسينات والإصلاحات.</string>
+    <string name="update_checking_title">جاري التحقق من التحديثات...</string>
+    <string name="update_checking_desc">يتم الآن فحص متجر Google Play عبر اسم الحزمة للتأكد من وجود إصدار أحدث.</string>
+    <string name="update_up_to_date_title">تطبيقك محدّث لآخر إصدار</string>
+    <string name="update_up_to_date_desc">أنت تستخدم حالياً أحدث نسخة متوفرة على Google Play.</string>
+    <string name="update_error_title">تعذر التحقق من التحديث</string>
+    <string name="update_now_button">تحديث من Google Play</string>
+    <string name="update_open_store_button">فتح صفحة التطبيق في Google Play</string>
+    <string name="update_check_again_button">التحقق مجدداً</string>
+    <string name="update_later_button">لاحقاً</string>
+    <string name="settings_check_updates_button">التحقق من التحديثات</string>
+    <string name="settings_cancel_hotspots_button">إلغاء نقاط الاتصال</string>
 </resources>

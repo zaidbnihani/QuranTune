@@ -115,8 +115,20 @@ object MultiRoomAudioManager {
     private val _connectedReceivers = MutableStateFlow<List<ConnectedReceiverNode>>(emptyList())
     val connectedReceivers: StateFlow<List<ConnectedReceiverNode>> = _connectedReceivers.asStateFlow()
 
-    private val _pendingConnectNodeId = MutableStateFlow<String?>(null)
-    val pendingConnectNodeId: StateFlow<String?> = _pendingConnectNodeId.asStateFlow()
+    private val _pendingConnectNodeIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingConnectNodeIds: StateFlow<Set<String>> = _pendingConnectNodeIds.asStateFlow()
+
+    private fun addPendingNode(nodeId: String) {
+        _pendingConnectNodeIds.value = _pendingConnectNodeIds.value + nodeId
+    }
+
+    private fun removePendingNode(nodeId: String) {
+        _pendingConnectNodeIds.value = _pendingConnectNodeIds.value - nodeId
+    }
+
+    fun clearPendingConnections() {
+        _pendingConnectNodeIds.value = emptySet()
+    }
 
     private val _incomingPairRequest = MutableStateFlow<IncomingHotspotPairRequest?>(null)
     val incomingPairRequest: StateFlow<IncomingHotspotPairRequest?> = _incomingPairRequest.asStateFlow()
@@ -525,7 +537,8 @@ object MultiRoomAudioManager {
     fun connectToNode(context: Context, node: DiscoveredHotspotNode) {
         val ctx = context.applicationContext
         ensureInitialized(ctx)
-        _pendingConnectNodeId.value = node.nodeId
+        if (_connectedReceivers.value.any { it.nodeId == node.nodeId }) return
+        addPendingNode(node.nodeId)
 
         if (node.isLocalLan && node.ipAddress.isNotBlank() && node.port > 0) {
             scope.launch {
@@ -537,6 +550,15 @@ object MultiRoomAudioManager {
             }
         } else {
             sendFirebasePairRequest(node)
+        }
+    }
+
+    fun connectToNodes(context: Context, nodes: List<DiscoveredHotspotNode>) {
+        if (nodes.isEmpty()) return
+        val ctx = context.applicationContext
+        ensureInitialized(ctx)
+        nodes.distinctBy { it.nodeId }.forEach { node ->
+            connectToNode(ctx, node)
         }
     }
 
@@ -594,7 +616,8 @@ object MultiRoomAudioManager {
                                     primarySockets.remove(node.nodeId)
                                     primarySockets[realId] = session
                                 }
-                                _pendingConnectNodeId.value = null
+                                removePendingNode(node.nodeId)
+                                removePendingNode(realId)
                                 upsertConnectedReceiver(
                                     ConnectedReceiverNode(
                                         nodeId = realId,
@@ -612,7 +635,7 @@ object MultiRoomAudioManager {
                                 sendPingTo(realId)
                             }
                             "PAIR_REJECTED" -> {
-                                if (_pendingConnectNodeId.value == node.nodeId) _pendingConnectNodeId.value = null
+                                removePendingNode(node.nodeId)
                                 primarySockets.remove(node.nodeId)
                                 session.close()
                                 showToast(context, "تم رفض الاتصال من ${node.roomName}")
@@ -638,7 +661,8 @@ object MultiRoomAudioManager {
                 } finally {
                     primarySockets.remove(session.remoteId)
                     removeConnectedReceiver(session.remoteId)
-                    if (_pendingConnectNodeId.value == node.nodeId) _pendingConnectNodeId.value = null
+                    removePendingNode(node.nodeId)
+                    removePendingNode(session.remoteId)
                     session.close()
                 }
             }
@@ -686,6 +710,31 @@ object MultiRoomAudioManager {
     fun disconnectAllReceivers() {
         val ids = _connectedReceivers.value.map { it.nodeId }
         ids.forEach { disconnectReceiver(it) }
+        val pendingSockets = primarySockets.keys.toList()
+        pendingSockets.forEach { key ->
+            primarySockets.remove(key)?.close()
+        }
+        clearPendingConnections()
+    }
+
+    /**
+     * Cancels every active hotspot role from Settings: stops Hotspot receiver mode,
+     * disconnects all linked speaker nodes, clears pending pair requests, and stops discovery.
+     */
+    fun cancelAllHotspots(context: Context) {
+        val ctx = context.applicationContext
+        ensureInitialized(ctx)
+        val wasActive = _isHotspotActive.value ||
+            _connectedReceivers.value.isNotEmpty() ||
+            _pendingConnectNodeIds.value.isNotEmpty()
+        disconnectAllReceivers()
+        stopHotspotReceiver(ctx)
+        stopDiscovery()
+        _role.value = MultiRoomRole.IDLE
+        stopForegroundServiceSafe(ctx)
+        if (wasActive) {
+            showToast(ctx, "تم إلغاء جميع نقاط الاتصال")
+        }
     }
 
     /**
@@ -1037,7 +1086,7 @@ object MultiRoomAudioManager {
                         val nodeId = json.optString("nodeId")
                         val room = json.optString("roomName").ifBlank { "نقطة اتصال" }
                         val spk = json.optString("speakerName").ifBlank { "سماعة الهاتف" }
-                        if (_pendingConnectNodeId.value == nodeId) _pendingConnectNodeId.value = null
+                        removePendingNode(nodeId)
                         upsertConnectedReceiver(
                             ConnectedReceiverNode(
                                 nodeId = nodeId,
@@ -1053,7 +1102,7 @@ object MultiRoomAudioManager {
                     }
                     "PAIR_REJECTED" -> {
                         val nodeId = json.optString("nodeId")
-                        if (_pendingConnectNodeId.value == nodeId) _pendingConnectNodeId.value = null
+                        removePendingNode(nodeId)
                         showToast(context, "تم رفض طلب الاتصال من الجهاز الآخر")
                     }
                     "PLAY_SYNC" -> if (_isHotspotActive.value) {

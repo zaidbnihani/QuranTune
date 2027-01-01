@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsBluetooth
 import androidx.compose.material.icons.filled.Speaker
@@ -869,10 +870,23 @@ fun ConnectToHotspotFullScreen(
     val isScanning by MultiRoomAudioManager.isScanning.collectAsStateWithLifecycle()
     val discoveredNodes by MultiRoomAudioManager.discoveredNodes.collectAsStateWithLifecycle()
     val connectedReceivers by MultiRoomAudioManager.connectedReceivers.collectAsStateWithLifecycle()
-    val pendingConnectNodeId by MultiRoomAudioManager.pendingConnectNodeId.collectAsStateWithLifecycle()
+    val pendingConnectNodeIds by MultiRoomAudioManager.pendingConnectNodeIds.collectAsStateWithLifecycle()
 
+    var selectedNodeIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showManualIp by remember { mutableStateOf(false) }
     var manualIpInput by remember { mutableStateOf("") }
+
+    // Keep selection clean when devices connect or disappear
+    LaunchedEffect(discoveredNodes, connectedReceivers, pendingConnectNodeIds) {
+        val selectableIds = discoveredNodes
+            .filterNot { node ->
+                connectedReceivers.any { it.nodeId == node.nodeId } ||
+                    pendingConnectNodeIds.contains(node.nodeId)
+            }
+            .map { it.nodeId }
+            .toSet()
+        selectedNodeIds = selectedNodeIds.intersect(selectableIds)
+    }
 
     LaunchedEffect(Unit) {
         MultiRoomAudioManager.ensureInitialized(context)
@@ -1060,17 +1074,111 @@ fun ConnectToHotspotFullScreen(
                     }
 
                     // Available Discovered Devices
-                    item(key = "available_header") {
-                        Text(
-                            text = "الأجهزة المتاحة للتوصيل",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-
                     val availableList = discoveredNodes.filterNot { node ->
                         connectedReceivers.any { it.nodeId == node.nodeId }
+                    }
+                    val selectableAvailable = availableList.filterNot { pendingConnectNodeIds.contains(it.nodeId) }
+
+                    item(key = "available_header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "الأجهزة المتاحة للتوصيل (${availableList.size})",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (selectableAvailable.size > 1) {
+                                val allSelected = selectableAvailable.all { selectedNodeIds.contains(it.nodeId) }
+                                TextButton(
+                                    onClick = {
+                                        selectedNodeIds = if (allSelected) {
+                                            emptySet()
+                                        } else {
+                                            selectableAvailable.map { it.nodeId }.toSet()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("select_all_hotspots_button")
+                                ) {
+                                    Text(
+                                        text = if (allSelected) "إلغاء التحديد" else "تحديد الكل",
+                                        color = Color(0xFFFFDF7A),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (pendingConnectNodeIds.isNotEmpty()) {
+                        item(key = "pending_cancel_row") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "بانتظار موافقة ${pendingConnectNodeIds.size} جهاز...",
+                                    fontSize = 12.5.sp,
+                                    color = Color(0xFFFFDF7A),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(
+                                    onClick = { MultiRoomAudioManager.clearPendingConnections() },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("cancel_pending_hotspots_button")
+                                ) {
+                                    Text(
+                                        text = "إلغاء الطلبات",
+                                        color = Color(0xFFEF5350),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (selectedNodeIds.isNotEmpty()) {
+                        item(key = "connect_selected_bar") {
+                            Button(
+                                onClick = {
+                                    val nodesToConnect = availableList.filter { selectedNodeIds.contains(it.nodeId) }
+                                    MultiRoomAudioManager.connectToNodes(context, nodesToConnect)
+                                    selectedNodeIds = emptySet()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("connect_selected_hotspots_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFD4AF37),
+                                    contentColor = Color.Black
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WifiTethering,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = Color.Black
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "توصيل الأجهزة المحددة (${selectedNodeIds.size})",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.5.sp
+                                )
+                            }
+                        }
                     }
 
                     if (availableList.isEmpty()) {
@@ -1111,12 +1219,24 @@ fun ConnectToHotspotFullScreen(
                         }
                     } else {
                         items(availableList, key = { it.nodeId }) { node ->
-                            val isPending = pendingConnectNodeId == node.nodeId
+                            val isPending = pendingConnectNodeIds.contains(node.nodeId)
+                            val isSelected = selectedNodeIds.contains(node.nodeId)
                             DiscoveredNodeCard(
                                 node = node,
+                                isSelected = isSelected,
                                 isWaitingApproval = isPending,
                                 modifier = Modifier,
+                                onToggleSelect = {
+                                    if (!isPending) {
+                                        selectedNodeIds = if (isSelected) {
+                                            selectedNodeIds - node.nodeId
+                                        } else {
+                                            selectedNodeIds + node.nodeId
+                                        }
+                                    }
+                                },
                                 onConnectClick = {
+                                    selectedNodeIds = selectedNodeIds - node.nodeId
                                     MultiRoomAudioManager.connectToNode(context, node)
                                 }
                             )
@@ -1261,43 +1381,68 @@ private fun ConnectedReceiverCard(
 @Composable
 private fun DiscoveredNodeCard(
     node: DiscoveredHotspotNode,
+    isSelected: Boolean,
     isWaitingApproval: Boolean,
     modifier: Modifier = Modifier,
+    onToggleSelect: () -> Unit,
     onConnectClick: () -> Unit
 ) {
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = !isWaitingApproval) { onConnectClick() },
+            .clickable(enabled = !isWaitingApproval) { onToggleSelect() }
+            .testTag("hotspot_node_card_${node.nodeId}"),
         shape = RoundedCornerShape(16.dp),
-        color = if (isWaitingApproval) Color(0xFF173623) else Color.White.copy(alpha = 0.06f),
+        color = when {
+            isWaitingApproval -> Color(0xFF173623)
+            isSelected -> Color(0xFF153A26)
+            else -> Color.White.copy(alpha = 0.06f)
+        },
         border = BorderStroke(
-            1.2.dp,
-            if (isWaitingApproval) Color(0xFFFFD700) else Color.White.copy(alpha = 0.18f)
+            if (isSelected || isWaitingApproval) 1.6.dp else 1.2.dp,
+            when {
+                isWaitingApproval -> Color(0xFFFFD700)
+                isSelected -> Color(0xFFD4AF37)
+                else -> Color.White.copy(alpha = 0.18f)
+            }
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFD4AF37).copy(alpha = 0.18f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (node.isLocalLan) Icons.Default.Wifi else Icons.Default.Public,
-                    contentDescription = null,
-                    tint = Color(0xFFD4AF37),
-                    modifier = Modifier.size(22.dp)
-                )
+            if (!isWaitingApproval) {
+                IconButton(
+                    onClick = onToggleSelect,
+                    modifier = Modifier.testTag("select_hotspot_${node.nodeId}")
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "إلغاء تحديد الجهاز" else "تحديد الجهاز",
+                        tint = if (isSelected) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFD4AF37).copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (node.isLocalLan) Icons.Default.Wifi else Icons.Default.Public,
+                        contentDescription = null,
+                        tint = Color(0xFFD4AF37),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = node.roomName,
@@ -1335,14 +1480,18 @@ private fun DiscoveredNodeCard(
             } else {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFFD4AF37)
+                    color = if (isSelected) Color(0xFF2E7D32) else Color(0xFFD4AF37),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onConnectClick() }
+                        .testTag("connect_single_hotspot_${node.nodeId}")
                 ) {
                     Text(
                         text = "توصيل",
-                        color = Color.Black,
+                        color = if (isSelected) Color.White else Color.Black,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
             }

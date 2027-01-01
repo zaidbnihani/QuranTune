@@ -79,6 +79,10 @@ import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.LinkOff
+import com.example.ui.GooglePlayUpdateEffect
+import com.example.utils.PlayStoreUpdateManager
 import androidx.compose.material3.OutlinedButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.app.Activity
@@ -403,6 +407,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hideSystemUI()
         com.example.data.BillingManager.checkActivePurchases()
+        PlayStoreUpdateManager.checkForUpdates(this, force = false)
         AdManager.onResume(this)
     }
 
@@ -1540,6 +1545,9 @@ fun QuranAppDashboard(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text("تحويل هذا الجهاز إلى نقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                     }
+                                    val pendingMultiRoomIds by MultiRoomAudioManager.pendingConnectNodeIds.collectAsStateWithLifecycle()
+                                    val hasActiveHotspots = isHotspotModeActive || connectedMultiRoomReceivers.isNotEmpty() || pendingMultiRoomIds.isNotEmpty()
+
                                     Button(
                                         onClick = {
                                             showSettingsDialog = false
@@ -1559,6 +1567,45 @@ fun QuranAppDashboard(
                                         Icon(Icons.Default.Speaker, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFF81C784))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text("توصيل بنقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    }
+
+                                    if (hasActiveHotspots) {
+                                        val statusSummary = buildString {
+                                            if (isHotspotModeActive) append("نقطة الاتصال مفعّلة على هذا الجهاز")
+                                            if (connectedMultiRoomReceivers.isNotEmpty()) {
+                                                if (isNotEmpty()) append(" • ")
+                                                append("متصل بـ ${connectedMultiRoomReceivers.size} جهاز")
+                                            }
+                                            if (pendingMultiRoomIds.isNotEmpty()) {
+                                                if (isNotEmpty()) append(" • ")
+                                                append("بانتظار ${pendingMultiRoomIds.size} طلب")
+                                            }
+                                        }
+                                        Text(
+                                            text = statusSummary,
+                                            fontSize = 11.5.sp,
+                                            color = Color(0xFF81C784),
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Button(
+                                            onClick = {
+                                                MultiRoomAudioManager.cancelAllHotspots(context)
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("cancel_hotspots_settings_button"),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFEF5350).copy(alpha = 0.18f),
+                                                contentColor = Color(0xFFFF8A80)
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, Color(0xFFEF5350).copy(alpha = 0.65f))
+                                        ) {
+                                            Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFFEF5350))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(stringResource(R.string.settings_cancel_hotspots_button), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                        }
                                     }
                                 }
                             }
@@ -1665,6 +1712,28 @@ fun QuranAppDashboard(
                                 Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFFD4AF37))
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("المزيد من التطبيقات", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
+
+                            // 4b. Check for Google Play Updates Button (التحقق من التحديثات)
+                            Button(
+                                onClick = {
+                                    showSettingsDialog = false
+                                    PlayStoreUpdateManager.openUpdatePageManually(context)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("check_updates_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF2E7D32).copy(alpha = 0.28f),
+                                    contentColor = Color(0xFFC8E6C9)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Color(0xFF81C784).copy(alpha = 0.65f))
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFF81C784))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(stringResource(R.string.settings_check_updates_button), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
 
                             // 5. Voluntary Support Me Card (ادعمني بمشاهدة إعلانات)
@@ -1935,6 +2004,11 @@ fun QuranAppDashboard(
                     onBack = { showConnectHotspotScreen = false }
                 )
             }
+        }
+
+        // Full-screen Google Play Update page (auto-opens when an update is detected via package name)
+        Box(modifier = Modifier.fillMaxSize().zIndex(60f)) {
+            GooglePlayUpdateEffect()
         }
 }
 }
