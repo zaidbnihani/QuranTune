@@ -103,6 +103,7 @@ object MultiRoomAudioManager {
     const val UDP_DISCOVERY_PORT = 45822
     private const val FIREBASE_RTDB_BASE = "https://quran-player-e25b0-default-rtdb.firebaseio.com"
     private const val NODE_STALE_MS = 25_000L
+    const val DEFAULT_BT_ACOUSTIC_LAG_MS = 180L
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var appContext: Context? = null
@@ -193,6 +194,10 @@ object MultiRoomAudioManager {
     // Monotonic control sequence to prevent stale PAUSE_SYNC / SYNC_TICK from overriding a newer RESUME/PLAY
     private val primaryControlSeq = AtomicLong(0L)
 
+    @Volatile
+    private var measuredInternetRttMs: Long = 450L
+    private var internetProbeJob: Job? = null
+
     fun nextControlSeq(): Long {
         return primaryControlSeq.updateAndGet { prev ->
             val now = System.currentTimeMillis()
@@ -259,6 +264,66 @@ object MultiRoomAudioManager {
     fun computeScheduledLeadTimeMs(maxRttMs: Long, hasInternetOnly: Boolean): Long {
         val base = if (hasInternetOnly) 1500L else 950L
         return max(base, maxRttMs * 3L + 500L).coerceAtMost(2800L)
+    }
+
+    /**
+     * Computes an exact future wall-clock target timestamp lead time factoring in slow internet
+     * command propagation (~3-4s on slower cellular/home connections), slowest receiver RTT,
+     * and whether the surah audio is already cached locally.
+     */
+    fun computeSlowInternetScheduledLeadTimeMs(
+        maxReceiverRttMs: Long,
+        hasInternetOnly: Boolean,
+        internetRttMs: Long,
+        isAudioCached: Boolean
+    ): Long {
+        val safeNetRtt = internetRttMs.coerceIn(0L, 4000L)
+        val safeRxRtt = maxReceiverRttMs.coerceIn(0L, 2000L)
+        return when {
+            hasInternetOnly || (!isAudioCached && safeNetRtt >= 550L) -> {
+                val estimated = safeNetRtt * 3L + safeRxRtt * 3L + 1100L
+                max(3800L, estimated).coerceAtMost(6000L)
+            }
+            !isAudioCached -> {
+                val estimated = safeNetRtt * 2L + safeRxRtt * 3L + 850L
+                max(2400L, estimated).coerceAtMost(5000L)
+            }
+            else -> {
+                max(1400L, safeRxRtt * 3L + 600L).coerceAtMost(3000L)
+            }
+        }
+    }
+
+    fun estimateBluetoothAcousticLagMs(isBluetoothOutput: Boolean): Long {
+        return if (isBluetoothOutput) DEFAULT_BT_ACOUSTIC_LAG_MS else 0L
+    }
+
+    fun isBluetoothAudioOutput(context: Context?): Boolean {
+        if (context == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return false
+            am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { info ->
+                info.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    info.type == android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                    info.type == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    info.type == android.media.AudioDeviceInfo.TYPE_BLE_BROADCAST
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun getLocalBluetoothAcousticLagMs(context: Context?): Long {
+        return estimateBluetoothAcousticLagMs(isBluetoothAudioOutput(context))
+    }
+
+    fun formatScheduledClock(epochMs: Long): String {
+        return try {
+            val sdf = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+            sdf.format(java.util.Date(epochMs))
+        } catch (_: Throwable) {
+            epochMs.toString()
+        }
     }
 
     /**
@@ -749,7 +814,8 @@ object MultiRoomAudioManager {
         }
 
         val localTargetStartMs = startAtPrimaryMs + offsetMs + latencyOffset
-        _lastSyncLabel.value = title ?: "تلاوة متزامنة"
+        val clockLabel = formatScheduledClock(localTargetStartMs)
+        _lastSyncLabel.value = "${title ?: "تلاوة متزامنة"} ($clockLabel)"
         QuranAudioPlayer.playAudioScheduled(
             context = context,
             reciterId = reciterId,
@@ -874,9 +940,13 @@ object MultiRoomAudioManager {
         val cardId = json.optString("cardId").ifBlank { receiverLastCardId }
         val directUrl = json.optString("directUrl").ifBlank { receiverLastDirectUrl }
 
+        val primaryBtLagMs = json.optLong("primaryBtLagMs", 0L).coerceIn(0L, 600L)
+        val localBtLagMs = getLocalBluetoothAcousticLagMs(context)
         val expectedPrimaryNowMs = now - offsetMs - latencyOffset
         val elapsedSinceSample = (expectedPrimaryNowMs - primaryEpochMs).coerceIn(0L, 4000L)
-        val expectedPosMs = primaryPosMs + if (isPlaying) elapsedSinceSample else 0L
+        val baseExpectedPos = primaryPosMs + if (isPlaying) elapsedSinceSample else 0L
+        // Compensate acoustic output delay between Primary speaker/Bluetooth and this device
+        val expectedPosMs = (baseExpectedPos - primaryBtLagMs + localBtLagMs).coerceAtLeast(0L)
 
         QuranAudioPlayer.applyRemoteSyncTick(
             context = context,
@@ -1178,10 +1248,19 @@ object MultiRoomAudioManager {
         val seq = nextControlSeq()
         val maxRtt = receivers.maxOfOrNull { it.rttMs.coerceAtLeast(0L) } ?: 0L
         val hasInternetOnly = receivers.any { !it.isLocalLan }
-        val leadTimeMs = computeScheduledLeadTimeMs(maxRtt, hasInternetOnly)
+        val isCachedLocally = appContext?.let {
+            DirectAudioRelayServer.isSurahCached(it, reciterId, surahNumber)
+        } ?: (!directUrl.isNullOrBlank() && directUrl.startsWith("http://192.168."))
+        val leadTimeMs = computeSlowInternetScheduledLeadTimeMs(
+            maxReceiverRttMs = maxRtt,
+            hasInternetOnly = hasInternetOnly,
+            internetRttMs = measuredInternetRttMs,
+            isAudioCached = isCachedLocally
+        )
         val startAtPrimaryMs = System.currentTimeMillis() + leadTimeMs
         val volRatio = _masterVolumeRatio.value
-        _lastSyncLabel.value = title ?: "تلاوة متزامنة"
+        _lastSyncLabel.value = "${title ?: "تلاوة متزامنة"} (${formatScheduledClock(startAtPrimaryMs)})"
+        refreshInternetSpeedEstimateAsync()
 
         receivers.forEach { rx ->
             scope.launch {
@@ -1777,17 +1856,47 @@ object MultiRoomAudioManager {
 
     private fun onPrimaryReceiversActive(context: Context) {
         registerPrimaryVolumeWatcher(context)
+        refreshInternetSpeedEstimateAsync()
         if (pingJob?.isActive != true) startPingLoop()
         if (syncTickJob?.isActive != true) startSyncTickLoop()
+    }
+
+    fun refreshInternetSpeedEstimateAsync() {
+        if (internetProbeJob?.isActive == true) return
+        internetProbeJob = scope.launch {
+            try {
+                val start = System.currentTimeMillis()
+                val url = java.net.URL("$FIREBASE_RTDB_BASE/multiroom_nodes.json?shallow=true")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                    requestMethod = "GET"
+                }
+                val code = conn.responseCode
+                conn.disconnect()
+                val rtt = (System.currentTimeMillis() - start).coerceIn(20L, 4000L)
+                if (code in 200..499) {
+                    measuredInternetRttMs = rtt
+                    Log.d(TAG, "Measured Internet RTT: ${rtt}ms")
+                }
+            } catch (_: Throwable) {
+                measuredInternetRttMs = 1500L
+            }
+        }
     }
 
     private fun startPingLoop() {
         pingJob?.cancel()
         pingJob = scope.launch {
+            var tickCount = 0
             while (isActive) {
                 delay(2400L)
                 _connectedReceivers.value.filter { it.isLocalLan }.forEach { rx ->
                     sendPingTo(rx.nodeId)
+                }
+                tickCount++
+                if (tickCount % 6 == 0) {
+                    refreshInternetSpeedEstimateAsync()
                 }
             }
         }
@@ -1809,6 +1918,7 @@ object MultiRoomAudioManager {
                     if (currentControlSeq() != seqBeforeSnapshot) return@getSyncTickSnapshot
                     val primaryEpochMs = System.currentTimeMillis()
                     val volRatio = _masterVolumeRatio.value
+                    val primaryBtLag = getLocalBluetoothAcousticLagMs(appContext)
                     receivers.forEach { rx ->
                         if (!rx.isLocalLan) return@forEach // Avoid flooding Firebase RTDB every 1.2s
                         scope.launch {
@@ -1818,6 +1928,7 @@ object MultiRoomAudioManager {
                                 put("isPlaying", isPlaying)
                                 put("positionMs", posMs)
                                 put("primaryEpochMs", primaryEpochMs)
+                                put("primaryBtLagMs", primaryBtLag)
                                 put("clockOffsetMs", rx.clockOffsetMs)
                                 put("latencyOffsetMs", rx.latencyOffsetMs)
                                 put("volumeRatio", volRatio.toDouble())

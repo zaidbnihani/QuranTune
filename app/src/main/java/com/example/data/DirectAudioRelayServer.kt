@@ -6,7 +6,9 @@ import android.os.Environment
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,6 +54,7 @@ object DirectAudioRelayServer {
     private var serverSocket: ServerSocket? = null
     @Volatile
     private var activePort: Int = STREAM_PORT
+    private var prefetchJob: Job? = null
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -315,6 +318,93 @@ object DirectAudioRelayServer {
         }
         val fallback = File(getCacheDir(context), "$cacheKey.mp3")
         return if (fallback.exists() && fallback.length() > 1024L) fallback else null
+    }
+
+    fun isSurahCached(context: Context, reciterId: String?, surahNumber: String): Boolean {
+        val validSurah = surahNumber.toIntOrNull() ?: return surahNumber.startsWith("file://")
+        if (validSurah !in 1..114) return false
+        val cacheKey = "quran_${reciterId.hashCode()}_$validSurah"
+        val legacyFile = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "$cacheKey.mp3")
+        if (legacyFile.exists() && legacyFile.length() > 1024L) return true
+        return getCachedFile(context, cacheKey) != null
+    }
+
+    /**
+     * Pre-warms and caches saved Surah card audio in the background sequentially
+     * so Multi-Room playback can rely on local files + fast LAN streaming even on slow internet.
+     */
+    fun prefetchCardsAudio(context: Context, cards: List<QuranCard>) {
+        if (cards.isEmpty()) return
+        val appCtx = context.applicationContext
+        ensureStarted(appCtx)
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            delay(1500L)
+            val candidates = cards.filter {
+                it.youtubeUrl.isNullOrBlank() &&
+                    !it.clipboardText.startsWith("content://") &&
+                    !it.clipboardText.startsWith("file://")
+            }
+            for (card in candidates) {
+                val surahNum = card.clipboardText.toIntOrNull() ?: continue
+                if (surahNum !in 1..114) continue
+                val cacheKey = "quran_${card.reciterIdentifier.hashCode()}_$surahNum"
+                val legacyFile = File(appCtx.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "$cacheKey.mp3")
+                if ((legacyFile.exists() && legacyFile.length() > 1024L) || getCachedFile(appCtx, cacheKey) != null) {
+                    continue
+                }
+                val urls = buildFallbackSurahUrls(card.reciterIdentifier, surahNum)
+                for (url in urls.take(2)) {
+                    if (downloadSyncForPrefetch(appCtx, url, cacheKey)) break
+                }
+                delay(400L)
+            }
+        }
+    }
+
+    private fun downloadSyncForPrefetch(context: Context, url: String, cacheKey: String): Boolean {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return false
+        if (getCachedFile(context, cacheKey) != null) return true
+        if (!inFlightDownloads.add(cacheKey)) return true
+        val dir = getCacheDir(context)
+        val tmpFile = File(dir, "$cacheKey.tmp")
+        val finalFile = File(dir, "$cacheKey.mp3")
+        return try {
+            val request = Request.Builder().url(url).build()
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return false
+                val body = response.body ?: return false
+                FileOutputStream(tmpFile).use { fos ->
+                    val bos = BufferedOutputStream(fos, BUFFER_SIZE)
+                    body.byteStream().use { input ->
+                        val buf = ByteArray(BUFFER_SIZE)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            bos.write(buf, 0, read)
+                        }
+                    }
+                    bos.flush()
+                }
+                if (tmpFile.exists() && tmpFile.length() > 2048L) {
+                    if (finalFile.exists()) finalFile.delete()
+                    if (tmpFile.renameTo(finalFile)) {
+                        context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString(cacheKey, finalFile.absolutePath)
+                            .apply()
+                        return true
+                    }
+                }
+                tmpFile.delete()
+                false
+            }
+        } catch (_: Throwable) {
+            tmpFile.delete()
+            false
+        } finally {
+            inFlightDownloads.remove(cacheKey)
+        }
     }
 
     fun cacheUrlInBackground(context: Context, url: String, cacheKey: String) {

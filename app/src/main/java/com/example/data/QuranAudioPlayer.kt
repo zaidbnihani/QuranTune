@@ -89,6 +89,7 @@ object QuranAudioPlayer {
     private var pendingReadyBasePosMs: Long = 0L
     private var lastSyncTickRecoveryMs: Long = 0L
     private var positionPollRunnable: Runnable? = null
+    private val playbackSessionGen = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile
     private var externalAutoBroadcastSuppressUntilMs: Long = 0L
 
@@ -147,10 +148,12 @@ object QuranAudioPlayer {
             startPositionPolling()
             return
         }
-        val expectedWaitMs = (startAtEpochMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        val btAcousticLagMs = MultiRoomAudioManager.getLocalBluetoothAcousticLagMs(appContext)
+        val adjustedTargetStartMs = startAtEpochMs - btAcousticLagMs
+        val expectedWaitMs = (adjustedTargetStartMs - System.currentTimeMillis()).coerceAtLeast(0L)
         suppressExternalAutoBroadcast(expectedWaitMs + 1500L)
         player.playWhenReady = false
-        pendingReadyStartMs = startAtEpochMs
+        pendingReadyStartMs = adjustedTargetStartMs
         pendingReadyBasePosMs = basePosMs.coerceAtLeast(0L)
         if (player.playbackState == Player.STATE_READY) {
             commitScheduledStartWhenReady(player)
@@ -794,8 +797,9 @@ object QuranAudioPlayer {
         directUrl: String? = null,
         initialPositionMs: Long = 0L
     ) {
+        val sessionGen = playbackSessionGen.incrementAndGet()
         cancelScheduledStart()
-        suppressExternalAutoBroadcast(1200L)
+        suppressExternalAutoBroadcast(1500L)
         _isPaused.value = false
         _currentPositionMs.value = initialPositionMs.coerceAtLeast(0L)
         val resolvedDirectUrl = if (!fromMultiRoom) {
@@ -817,13 +821,16 @@ object QuranAudioPlayer {
                 val fileName = if (videoId != null) "youtube_${videoId}.mp3" else null
                 val localFile = if (fileName != null) java.io.File(context.getExternalFilesDir(android.os.Environment.DIRECTORY_MUSIC), fileName) else null
 
+                if (playbackSessionGen.get() != sessionGen) return@launch
                 if (localFile != null && localFile.exists() && localFile.length() > 0) {
                     // Play downloaded/cached local file directly and smoothly
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (playbackSessionGen.get() != sessionGen) return@post
                         onPlaybackStateChanged?.invoke(true, title, cardId)
                         if (shouldSync) SyncManager.publishState(context, "play", title, cardId, reciterId, surahNumber, youtubeUrl)
                         Toast.makeText(context, "تشغيل الملف الصوتي من الذاكرة المحلية...", Toast.LENGTH_SHORT).show()
                         getController(context) { player ->
+                            if (playbackSessionGen.get() != sessionGen) return@getController
                             try {
                                 suppressExternalAutoBroadcast(2500L)
                                 currentListener?.let { player.removeListener(it) }
@@ -1060,7 +1067,9 @@ object QuranAudioPlayer {
             } else -1
 
             android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (playbackSessionGen.get() != sessionGen) return@post
                 getController(context) { player ->
+                    if (playbackSessionGen.get() != sessionGen) return@getController
                     try {
                         suppressExternalAutoBroadcast(2500L)
                         currentListener?.let { player.removeListener(it) }
@@ -1393,6 +1402,7 @@ object QuranAudioPlayer {
     }
     
     private fun stopAudioInternal(shouldSync: Boolean, fromMultiRoom: Boolean = false) {
+        playbackSessionGen.incrementAndGet()
         cancelScheduledStart()
         stopPositionPolling()
         _isPaused.value = false

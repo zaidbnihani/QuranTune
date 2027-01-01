@@ -144,4 +144,37 @@ class MultiRoomAudioSyncTest {
             )
         )
     }
+
+    @Test
+    fun slowInternetLeadTime_covers3to4SecondArrivalAndPrebuffering() {
+        val internetSlowLead = MultiRoomAudioManager.computeSlowInternetScheduledLeadTimeMs(
+            maxReceiverRttMs = 220L,
+            hasInternetOnly = true,
+            internetRttMs = 950L,
+            isAudioCached = false
+        )
+        assertTrue("Slow internet lead should allow 3800..6000ms, got $internetSlowLead", internetSlowLead in 3800L..6000L)
+
+        val lanCachedLead = MultiRoomAudioManager.computeSlowInternetScheduledLeadTimeMs(
+            maxReceiverRttMs = 8L,
+            hasInternetOnly = false,
+            internetRttMs = 90L,
+            isAudioCached = true
+        )
+        assertTrue("Cached LAN lead should be 1400..2200ms, got $lanCachedLead", lanCachedLead in 1400L..2200L)
+
+        val extremeSlowLead = MultiRoomAudioManager.computeSlowInternetScheduledLeadTimeMs(
+            maxReceiverRttMs = 1500L,
+            hasInternetOnly = true,
+            internetRttMs = 2500L,
+            isAudioCached = false
+        )
+        assertEquals(6000L, extremeSlowLead)
+    }
+
+    @Test
+    fun bluetoothAcousticLag_compensatesBluetoothVsPhoneSpeaker() {
+        assertEquals(0L, MultiRoomAudioManager.estimateBluetoothAcousticLagMs(false))
+        assertEquals(MultiRoomAudioManager.DEFAULT_BT_ACOUSTIC_LAG_MS, MultiRoomAudioManager.estimateBluetoothAcousticLagMs(true))
+    }
 }

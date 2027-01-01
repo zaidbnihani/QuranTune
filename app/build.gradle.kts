@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.quranplayer.shmrzp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 45
-    versionName = "2.9.8"
+    versionCode = 46
+    versionName = "2.9.9"
 
     buildConfigField("boolean", "IS_DEFAULT_AD_FREE", "false")
 

@@ -81,7 +81,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.Router
 import com.example.ui.GooglePlayUpdateEffect
+import com.example.ui.RemoteWebControlFullScreen
 import com.example.utils.PlayStoreUpdateManager
 import androidx.compose.material3.OutlinedButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -492,6 +494,7 @@ fun QuranAppDashboard(
     var showAiSupportDialog by remember { mutableStateOf(false) }
     var showHotspotReceiverScreen by remember { mutableStateOf(false) }
     var showConnectHotspotScreen by remember { mutableStateOf(false) }
+    var showRemoteWebControlScreen by remember { mutableStateOf(false) }
 
     val isHotspotModeActive by MultiRoomAudioManager.isHotspotActive.collectAsStateWithLifecycle()
     val connectedMultiRoomReceivers by MultiRoomAudioManager.connectedReceivers.collectAsStateWithLifecycle()
@@ -1511,6 +1514,27 @@ fun QuranAppDashboard(
                                         Text("توصيل بنقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                     }
 
+                                    Button(
+                                        onClick = {
+                                            showSettingsDialog = false
+                                            showRemoteWebControlScreen = true
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("remote_web_control_settings_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF1B4D3E).copy(alpha = 0.72f),
+                                            contentColor = Color(0xFFFFDF7A)
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.65f))
+                                    ) {
+                                        Icon(Icons.Default.Router, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFFD4AF37))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(stringResource(R.string.settings_remote_web_button), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    }
+
                                     if (hasActiveHotspots) {
                                         val statusSummary = buildString {
                                             if (isHotspotModeActive) append("نقطة الاتصال مفعّلة على هذا الجهاز")
@@ -1944,6 +1968,14 @@ fun QuranAppDashboard(
             Box(modifier = Modifier.fillMaxSize().zIndex(50f)) {
                 ConnectToHotspotFullScreen(
                     onBack = { showConnectHotspotScreen = false }
+                )
+            }
+        }
+
+        if (showRemoteWebControlScreen) {
+            Box(modifier = Modifier.fillMaxSize().zIndex(50f)) {
+                RemoteWebControlFullScreen(
+                    onBack = { showRemoteWebControlScreen = false }
                 )
             }
         }

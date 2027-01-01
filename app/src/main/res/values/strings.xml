@@ -29,4 +29,7 @@
     <string name="update_later_button">لاحقاً</string>
     <string name="settings_check_updates_button">التحقق من التحديثات</string>
     <string name="settings_cancel_hotspots_button">إلغاء نقاط الاتصال</string>
+    <string name="settings_remote_web_button">التحكم عن بعد عبر المتصفح</string>
+    <string name="remote_web_title">التحكم عن بعد عبر المتصفح</string>
+    <string name="remote_web_subtitle">شغّل أي سورة من متصفح أي جهاز على شبكة المنزل</string>
 </resources>

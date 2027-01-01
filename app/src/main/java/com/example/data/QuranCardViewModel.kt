@@ -196,6 +196,7 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
     private fun observeMissingDurations() {
         viewModelScope.launch(Dispatchers.IO) {
             repository.allCards.collect { cards ->
+                DirectAudioRelayServer.prefetchCardsAudio(getApplication(), cards)
                 val missing = cards
                     .filter { it.durationMs <= 0L && it.youtubeUrl.isNullOrBlank() && attemptedDurationIds.add(it.id) }
                     .sortedByDescending { it.scheduledHour != null }
