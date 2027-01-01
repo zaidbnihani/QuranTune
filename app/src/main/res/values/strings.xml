@@ -12,4 +12,6 @@
     <string name="select_template">أو اختر من التصاميم الجاهزة</string>
     <string name="no_cards_yet">لا توجد بطاقات مضافة بعد</string>
     <string name="no_cards_desc">انقر على الزر (+) لإضافة أول بطاقة مخصصة لتشغيل وتفعيل التلاوات.</string>
+    <string name="hotspot_mode_title">تحويل هذا الجهاز إلى نقطة اتصال</string>
+    <string name="hotspot_connect_title">توصيل بنقطة اتصال</string>
 </resources>

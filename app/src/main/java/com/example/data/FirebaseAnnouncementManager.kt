@@ -152,13 +152,14 @@ object FirebaseAnnouncementManager {
         }
 
         scope.launch {
+            AdminAnalyticsManager.saveAnnouncementToHistory(announcementId, trimmed, currentTime)
             var firebaseSucceeded = false
             var mqttSucceeded = false
 
-            // 1. Firebase Realtime Database SDK
+            // 1. Firebase Realtime Database SDK (use updateChildren to preserve sub-nodes)
             for (db in getDbInstances()) {
                 try {
-                    db.getReference("app_announcement").setValue(mapPayload)
+                    db.getReference("app_announcement").updateChildren(mapPayload)
                         .addOnSuccessListener {
                             Log.d(TAG, "Firebase SDK publish success")
                             firebaseSucceeded = true
@@ -168,23 +169,23 @@ object FirebaseAnnouncementManager {
                 }
             }
 
-            // 2. Firebase Realtime Database REST API (HTTP PUT)
+            // 2. Firebase Realtime Database REST API (HTTP PATCH to preserve sub-nodes)
             val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-            val putBody = jsonPayload.toRequestBody(jsonMediaType)
+            val patchBody = jsonPayload.toRequestBody(jsonMediaType)
             for (url in FIREBASE_RTDB_URLS) {
                 try {
                     val req = Request.Builder()
                         .url("$url/app_announcement.json")
-                        .put(putBody)
+                        .patch(patchBody)
                         .build()
                     val response = okHttpClient.newCall(req).execute()
                     if (response.isSuccessful) {
-                        Log.d(TAG, "Firebase REST PUT success at $url")
+                        Log.d(TAG, "Firebase REST PATCH success at $url")
                         firebaseSucceeded = true
                     }
                     response.close()
                 } catch (e: Exception) {
-                    Log.w(TAG, "Firebase REST PUT failed for $url: ${e.message}")
+                    Log.w(TAG, "Firebase REST PATCH failed for $url: ${e.message}")
                 }
             }
 
@@ -218,8 +219,8 @@ object FirebaseAnnouncementManager {
                         Log.w(TAG, "MQTT publisher connection failed", connErr)
                     }
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "MQTT publish exception", e)
+            } catch (t: Throwable) {
+                Log.e(TAG, "MQTT publish exception", t)
             }
 
             // Report back to UI on main thread
@@ -357,8 +358,8 @@ object FirebaseAnnouncementManager {
                                 .send()
                         }
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "MQTT subscriber check exception", e)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "MQTT subscriber check exception", t)
                 }
             }
         }
@@ -440,8 +441,8 @@ object FirebaseAnnouncementManager {
                         .send()
                 }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Live MQTT listener failed", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Live MQTT listener failed", t)
         }
 
         return listener

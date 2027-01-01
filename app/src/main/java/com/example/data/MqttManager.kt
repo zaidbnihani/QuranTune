@@ -37,27 +37,32 @@ object MqttManager {
     val isConnected: StateFlow<Boolean> = _isConnected
 
     fun initialize(deviceId: String, targetId: String? = null) {
-        if (client != null && myDeviceId == deviceId) {
-            targetDeviceId = targetId
-            val c = client
-            if (c != null && !c.state.isConnected && !isConnecting) {
-                Log.d("MqttManager", "Client exists but not connected during initialize, retrying...")
-                connect()
+        try {
+            if (client != null && myDeviceId == deviceId) {
+                targetDeviceId = targetId
+                val c = client
+                if (c != null && !c.state.isConnected && !isConnecting) {
+                    Log.d("MqttManager", "Client exists but not connected during initialize, retrying...")
+                    connect()
+                }
+                return
             }
-            return
-        }
-        
-        myDeviceId = deviceId
-        targetDeviceId = targetId
-        client = MqttClient.builder()
-            .useMqttVersion5()
-            .identifier("quran_player_$deviceId")
-            .serverHost(BROKER_HOST)
-            .serverPort(BROKER_PORT)
-            .automaticReconnectWithDefaultConfig()
-            .buildAsync()
+            
+            myDeviceId = deviceId
+            targetDeviceId = targetId
+            client = MqttClient.builder()
+                .useMqttVersion5()
+                .identifier("quran_player_$deviceId")
+                .serverHost(BROKER_HOST)
+                .serverPort(BROKER_PORT)
+                .automaticReconnectWithDefaultConfig()
+                .buildAsync()
 
-        connect()
+            connect()
+        } catch (t: Throwable) {
+            Log.e("MqttManager", "Error initializing MqttManager", t)
+            isConnecting = false
+        }
     }
 
     fun setSharedSecret(secret: String?) {
@@ -67,37 +72,42 @@ object MqttManager {
     fun connect() {
         if (isConnecting) return
         val c = client ?: return
-        if (c.state.isConnected) {
-            _isConnected.value = true
-            return
-        }
-        isConnecting = true
-        
-        Log.d("MqttManager", "Connecting to MQTT broker...")
-        c.connectWith()
-            .cleanStart(true) // Fresh session state to avoid subscription ghost states
-            .keepAlive(60) // Keep-alive pings to keep TCP connection alive on mobile networks
-            .sessionExpiryInterval(3600 * 24)
-            .send()
-            .whenComplete { _, throwable ->
-                isConnecting = false
-                if (throwable != null) {
-                    Log.e("MqttManager", "Failed to connect", throwable)
-                    _isConnected.value = false
-                } else {
-                    Log.d("MqttManager", "Connected successfully")
-                    _isConnected.value = true
-                    subscribeToMyTopic()
-                    startHeartbeat()
-                    
-                    targetDeviceId?.let { target ->
-                        val syncReq = JSONObject()
-                        syncReq.put("type", "sync_request")
-                        syncReq.put("senderId", myDeviceId)
-                        publish(target, syncReq.toString())
+        try {
+            if (c.state.isConnected) {
+                _isConnected.value = true
+                return
+            }
+            isConnecting = true
+            
+            Log.d("MqttManager", "Connecting to MQTT broker...")
+            c.connectWith()
+                .cleanStart(true) // Fresh session state to avoid subscription ghost states
+                .keepAlive(60) // Keep-alive pings to keep TCP connection alive on mobile networks
+                .sessionExpiryInterval(3600 * 24)
+                .send()
+                .whenComplete { _, throwable ->
+                    isConnecting = false
+                    if (throwable != null) {
+                        Log.e("MqttManager", "Failed to connect", throwable)
+                        _isConnected.value = false
+                    } else {
+                        Log.d("MqttManager", "Connected successfully")
+                        _isConnected.value = true
+                        subscribeToMyTopic()
+                        startHeartbeat()
+                        
+                        targetDeviceId?.let { target ->
+                            val syncReq = JSONObject()
+                            syncReq.put("type", "sync_request")
+                            syncReq.put("senderId", myDeviceId)
+                            publish(target, syncReq.toString())
+                        }
                     }
                 }
-            }
+        } catch (t: Throwable) {
+            isConnecting = false
+            Log.e("MqttManager", "Error connecting to MQTT broker", t)
+        }
     }
 
     private fun startHeartbeat() {

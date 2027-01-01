@@ -178,6 +178,8 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
     val surahsList = MutableStateFlow(builtInSurahs)
     val recitersList = MutableStateFlow(builtInReciters)
 
+    private val attemptedDurationIds = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
+
     init {
         val database = QuranDatabase.getDatabase(application)
         val dao = database.quranCardDao()
@@ -188,6 +190,28 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
             initialValue = emptyList()
         )
         fetchApiReciters()
+        observeMissingDurations()
+    }
+
+    private fun observeMissingDurations() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.allCards.collect { cards ->
+                val missing = cards
+                    .filter { it.durationMs <= 0L && it.youtubeUrl.isNullOrBlank() && attemptedDurationIds.add(it.id) }
+                    .sortedByDescending { it.scheduledHour != null }
+                for (card in missing) {
+                    val measured = SurahDurationManager.getDurationMs(
+                        getApplication(),
+                        card.reciterIdentifier,
+                        card.clipboardText,
+                        card.youtubeUrl
+                    )
+                    if (measured > 0L) {
+                        repository.updateDuration(card.id, measured)
+                    }
+                }
+            }
+        }
     }
 
     private fun fetchApiReciters() {
@@ -222,7 +246,20 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun addCard(title: String, clipboardText: String, imageUri: String?, presetResName: String?, reciterIdentifier: String?, notificationTriggerWord: String?, youtubeUrl: String? = null, scheduledHour: Int? = null, scheduledPeriod: String? = null) {
+    fun addCard(
+        title: String,
+        clipboardText: String,
+        imageUri: String?,
+        presetResName: String?,
+        reciterIdentifier: String?,
+        notificationTriggerWord: String?,
+        youtubeUrl: String? = null,
+        scheduledHour: Int? = null,
+        scheduledPeriod: String? = null,
+        scheduledMinute: Int = 0,
+        scheduledDays: String? = null,
+        durationMs: Long = 0L
+    ) {
         viewModelScope.launch {
             val card = QuranCard(
                 title = title,
@@ -233,17 +270,54 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
                 notificationTriggerWord = notificationTriggerWord,
                 youtubeUrl = youtubeUrl,
                 scheduledHour = scheduledHour,
-                scheduledPeriod = scheduledPeriod
+                scheduledPeriod = scheduledPeriod,
+                scheduledMinute = scheduledMinute.coerceIn(0, 59),
+                scheduledDays = scheduledDays,
+                durationMs = durationMs.coerceAtLeast(0L)
             )
-            repository.insertCard(card)
+            val newId = repository.insertCard(card).toInt()
+            if (durationMs <= 0L && youtubeUrl.isNullOrBlank() && newId > 0) {
+                launch(Dispatchers.IO) {
+                    val measured = SurahDurationManager.getDurationMs(
+                        getApplication(),
+                        reciterIdentifier,
+                        clipboardText,
+                        youtubeUrl
+                    )
+                    if (measured > 0L) {
+                        repository.updateDuration(newId, measured)
+                    }
+                }
+            }
             if (youtubeUrl.isNullOrBlank()) {
                 OfflineDownloader.download(getApplication(), reciterIdentifier, clipboardText)
             }
         }
     }
 
-    fun updateCard(card: QuranCard, title: String, clipboardText: String, imageUri: String?, presetResName: String?, reciterIdentifier: String?, notificationTriggerWord: String?, youtubeUrl: String? = null, scheduledHour: Int? = null, scheduledPeriod: String? = null) {
+    fun updateCard(
+        card: QuranCard,
+        title: String,
+        clipboardText: String,
+        imageUri: String?,
+        presetResName: String?,
+        reciterIdentifier: String?,
+        notificationTriggerWord: String?,
+        youtubeUrl: String? = null,
+        scheduledHour: Int? = null,
+        scheduledPeriod: String? = null,
+        scheduledMinute: Int = 0,
+        scheduledDays: String? = null,
+        durationMs: Long = 0L
+    ) {
         viewModelScope.launch {
+            val resolvedDuration = if (durationMs > 0L) {
+                durationMs
+            } else if (card.clipboardText == clipboardText && card.reciterIdentifier == reciterIdentifier) {
+                card.durationMs
+            } else {
+                0L
+            }
             val updated = card.copy(
                 title = title,
                 clipboardText = clipboardText,
@@ -253,9 +327,25 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
                 notificationTriggerWord = notificationTriggerWord,
                 youtubeUrl = youtubeUrl,
                 scheduledHour = scheduledHour,
-                scheduledPeriod = scheduledPeriod
+                scheduledPeriod = scheduledPeriod,
+                scheduledMinute = scheduledMinute.coerceIn(0, 59),
+                scheduledDays = scheduledDays,
+                durationMs = resolvedDuration
             )
             repository.updateCard(updated)
+            if (resolvedDuration <= 0L && youtubeUrl.isNullOrBlank()) {
+                launch(Dispatchers.IO) {
+                    val measured = SurahDurationManager.getDurationMs(
+                        getApplication(),
+                        reciterIdentifier,
+                        clipboardText,
+                        youtubeUrl
+                    )
+                    if (measured > 0L) {
+                        repository.updateDuration(card.id, measured)
+                    }
+                }
+            }
             if (youtubeUrl.isNullOrBlank()) {
                 OfflineDownloader.download(getApplication(), reciterIdentifier, clipboardText)
             }
@@ -353,7 +443,10 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
                         sortOrder = maxSort + 1 + index,
                         timestamp = System.currentTimeMillis(),
                         scheduledHour = card.scheduledHour,
-                        scheduledPeriod = card.scheduledPeriod
+                        scheduledPeriod = card.scheduledPeriod,
+                        scheduledMinute = card.scheduledMinute.coerceIn(0, 59),
+                        scheduledDays = card.scheduledDays,
+                        durationMs = card.durationMs.coerceAtLeast(0L)
                     )
                 }
                 repository.insertCards(preparedCards)
@@ -397,6 +490,9 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
                         put("sortOrder", card.sortOrder)
                         if (card.scheduledHour != null) put("scheduledHour", card.scheduledHour)
                         if (card.scheduledPeriod != null) put("scheduledPeriod", card.scheduledPeriod)
+                        put("scheduledMinute", card.scheduledMinute)
+                        if (card.scheduledDays != null) put("scheduledDays", card.scheduledDays)
+                        if (card.durationMs > 0L) put("durationMs", card.durationMs)
                     }
                     jsonArray.put(jsonObj)
                 }
@@ -435,6 +531,9 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
                         val sortOrder = obj.optInt("sortOrder", 0)
                         val scheduledHour = if (obj.has("scheduledHour") && !obj.isNull("scheduledHour")) obj.optInt("scheduledHour") else null
                         val scheduledPeriod = if (obj.has("scheduledPeriod") && !obj.isNull("scheduledPeriod")) obj.optString("scheduledPeriod", "") else null
+                        val scheduledMinute = if (obj.has("scheduledMinute") && !obj.isNull("scheduledMinute")) obj.optInt("scheduledMinute", 0).coerceIn(0, 59) else 0
+                        val scheduledDays = if (obj.has("scheduledDays") && !obj.isNull("scheduledDays")) obj.optString("scheduledDays", "").ifBlank { null } else null
+                        val durationMs = if (obj.has("durationMs") && !obj.isNull("durationMs")) obj.optLong("durationMs", 0L).coerceAtLeast(0L) else 0L
                         importedList.add(
                             QuranCard(
                                 title = title,
@@ -446,7 +545,10 @@ class QuranCardViewModel(application: Application) : AndroidViewModel(applicatio
                                 youtubeUrl = youtubeUrl,
                                 sortOrder = sortOrder,
                                 scheduledHour = scheduledHour,
-                                scheduledPeriod = if (scheduledPeriod.isNullOrBlank()) null else scheduledPeriod
+                                scheduledPeriod = if (scheduledPeriod.isNullOrBlank()) null else scheduledPeriod,
+                                scheduledMinute = scheduledMinute,
+                                scheduledDays = scheduledDays,
+                                durationMs = durationMs
                             )
                         )
                     }

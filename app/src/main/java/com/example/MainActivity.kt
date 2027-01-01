@@ -53,12 +53,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
@@ -73,15 +75,27 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.OutlinedButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.app.Activity
 import com.example.data.AdManager
+import com.example.data.PromoCodeManager
+import com.example.data.SurahDurationManager
 import com.example.ui.OneHourSessionAdDialog
 import com.example.ui.GreenChallengeAdDialog
 import com.example.ui.AdLoadingOverlay
+import com.example.ui.ScheduleOverlapResult
+import com.example.ui.SchedulePickerSection
+import com.example.ui.ScheduleUtils
+import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,6 +118,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -144,15 +159,30 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.WifiTethering
+import com.example.data.MultiRoomAudioManager
+import com.example.ui.ConnectToHotspotFullScreen
+import com.example.ui.HotspotNodeFullScreen
+import com.example.ui.IncomingHotspotApprovalOverlay
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -370,6 +400,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hideSystemUI()
+        com.example.data.BillingManager.checkActivePurchases()
         AdManager.onResume(this)
     }
 
@@ -378,11 +409,17 @@ class MainActivity : ComponentActivity() {
         AdManager.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        AdManager.onStop(this)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemUI()
         }
+        AdManager.onWindowFocusChanged(this, hasFocus)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -391,8 +428,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         hideSystemUI()
 
-        // Initialize AdMob & AdManager
+        // Initialize AdMob, AdManager & Google Play Billing
+        AdManager.onActivityCreated(this)
         AdManager.initialize(this)
+        com.example.data.BillingManager.initialize(this)
+        com.example.data.AdminAnalyticsManager.logAppOpen(this)
 
         // Start MQTT Service in background for device-to-device sync
         try {
@@ -414,6 +454,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        AdManager.onDestroy(this)
         super.onDestroy()
     }
 }
@@ -437,10 +478,22 @@ fun QuranAppDashboard(
     var draggedItemIndex by remember { mutableStateOf<Int?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
     
-    // Settings and backup dialog state
+    // Settings, subscription, multi-room, and backup dialog state
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showSubscriptionDialog by remember { mutableStateOf(false) }
     var showLinkingDialog by remember { mutableStateOf(false) }
     var showAiSupportDialog by remember { mutableStateOf(false) }
+    var showHotspotReceiverScreen by remember { mutableStateOf(false) }
+    var showConnectHotspotScreen by remember { mutableStateOf(false) }
+
+    val isHotspotModeActive by MultiRoomAudioManager.isHotspotActive.collectAsStateWithLifecycle()
+    val connectedMultiRoomReceivers by MultiRoomAudioManager.connectedReceivers.collectAsStateWithLifecycle()
+    val connectedPrimaryName by MultiRoomAudioManager.connectedPrimaryName.collectAsStateWithLifecycle()
+
+    val isSubscribed by com.example.data.BillingManager.isSubscribed.collectAsStateWithLifecycle()
+    val subscriptionPrice by com.example.data.BillingManager.formattedPrice.collectAsStateWithLifecycle()
+
+    var showAdminDashboard by remember { mutableStateOf(false) }
 
     // Admin broadcast announcement states
     var isAdminUnlocked by remember { mutableStateOf(FirebaseAnnouncementManager.isAdminUnlocked(context)) }
@@ -488,58 +541,67 @@ fun QuranAppDashboard(
         }
         // Initialize AI support & automatic diagnostic monitor
         AiSupportManager.init(context)
+        MultiRoomAudioManager.ensureInitialized(context)
     }
 
     // Scheduled automatic playback checker loop
-    // Runs in the background and ONLY triggers at the top of the scheduled hour (:00)
-    // while the app is active, never automatically upon simply opening the app.
+    // Triggers on the exact scheduled hour, minute (00..59), AM/PM period, and selected day(s) of the week
+    // while never auto-playing immediately at the exact minute the app was launched.
     LaunchedEffect(cards) {
         val prefs = context.getSharedPreferences("quran_schedule_prefs", Context.MODE_PRIVATE)
-        // Record all cards matching current hour at startup so opening the app never auto-plays
         val startupCal = java.util.Calendar.getInstance()
         val startupHour12 = startupCal.get(java.util.Calendar.HOUR).let { if (it == 0) 12 else it }
+        val startupMinute = startupCal.get(java.util.Calendar.MINUTE)
         val startupAmPm = if (startupCal.get(java.util.Calendar.AM_PM) == java.util.Calendar.AM) "صباح" else "مساء"
-        val startupDay = startupCal.get(java.util.Calendar.DAY_OF_YEAR)
+        val startupDayOfYear = startupCal.get(java.util.Calendar.DAY_OF_YEAR)
+        val startupDayOfWeek = startupCal.get(java.util.Calendar.DAY_OF_WEEK)
         for (c in cards) {
-            if (c.scheduledHour != null && c.scheduledHour == startupHour12 && c.scheduledPeriod == startupAmPm) {
-                val startKey = "${c.id}-$startupHour12-$startupAmPm-$startupDay"
+            if (c.scheduledHour != null &&
+                c.scheduledHour == startupHour12 &&
+                c.scheduledMinute == startupMinute &&
+                c.scheduledPeriod == startupAmPm &&
+                ScheduleUtils.matchesDayOfWeek(c.scheduledDays, startupDayOfWeek)
+            ) {
+                val startKey = "${c.id}-$startupHour12-$startupMinute-$startupAmPm-$startupDayOfYear"
                 prefs.edit().putBoolean("startup_blocked_$startKey", true).apply()
             }
         }
 
         while (isActive) {
-            delay(15000L)
+            delay(10000L)
             if (cards.isNotEmpty()) {
                 val calendar = java.util.Calendar.getInstance()
                 val minute = calendar.get(java.util.Calendar.MINUTE)
+                val rawHour = calendar.get(java.util.Calendar.HOUR)
+                val hour12 = if (rawHour == 0) 12 else rawHour
+                val amPm = calendar.get(java.util.Calendar.AM_PM)
+                val periodStr = if (amPm == java.util.Calendar.AM) "صباح" else "مساء"
+                val dayOfYear = calendar.get(java.util.Calendar.DAY_OF_YEAR)
+                val dayOfWeek = calendar.get(java.util.Calendar.DAY_OF_WEEK)
 
-                // Must be at the exact top of the hour (:00)
-                if (minute == 0) {
-                    val rawHour = calendar.get(java.util.Calendar.HOUR)
-                    val hour12 = if (rawHour == 0) 12 else rawHour
-                    val amPm = calendar.get(java.util.Calendar.AM_PM)
-                    val periodStr = if (amPm == java.util.Calendar.AM) "صباح" else "مساء"
-                    val dayOfYear = calendar.get(java.util.Calendar.DAY_OF_YEAR)
+                for (card in cards) {
+                    if (card.scheduledHour != null &&
+                        card.scheduledHour == hour12 &&
+                        card.scheduledMinute == minute &&
+                        card.scheduledPeriod == periodStr &&
+                        ScheduleUtils.matchesDayOfWeek(card.scheduledDays, dayOfWeek)
+                    ) {
+                        val key = "${card.id}-$hour12-$minute-$periodStr-$dayOfYear"
+                        val isBlockedStartup = prefs.getBoolean("startup_blocked_$key", false)
+                        val isAlreadyPlayed = prefs.getBoolean("played_$key", false)
 
-                    for (card in cards) {
-                        if (card.scheduledHour != null && card.scheduledHour == hour12 && card.scheduledPeriod == periodStr) {
-                            val key = "${card.id}-$hour12-$periodStr-$dayOfYear"
-                            val isBlockedStartup = prefs.getBoolean("startup_blocked_$key", false)
-                            val isAlreadyPlayed = prefs.getBoolean("played_$key", false)
-
-                            if (!isBlockedStartup && !isAlreadyPlayed) {
-                                prefs.edit().putBoolean("played_$key", true).apply()
-                                withContext(Dispatchers.Main) {
-                                    viewModel.playAudio(
-                                        context,
-                                        card.reciterIdentifier,
-                                        card.clipboardText,
-                                        card.title,
-                                        card.id.toString(),
-                                        card.youtubeUrl
-                                    )
-                                    Toast.makeText(context, "بدء التشغيل المجدول تلقائياً: ${card.title}", Toast.LENGTH_LONG).show()
-                                }
+                        if (!isBlockedStartup && !isAlreadyPlayed) {
+                            prefs.edit().putBoolean("played_$key", true).apply()
+                            withContext(Dispatchers.Main) {
+                                viewModel.playAudio(
+                                    context,
+                                    card.reciterIdentifier,
+                                    card.clipboardText,
+                                    card.title,
+                                    card.id.toString(),
+                                    card.youtubeUrl
+                                )
+                                Toast.makeText(context, "بدء التشغيل المجدول تلقائياً: ${card.title}", Toast.LENGTH_LONG).show()
                             }
                         }
                     }
@@ -639,6 +701,13 @@ fun QuranAppDashboard(
     }
 
 
+    if (showAdminDashboard) {
+        com.example.ui.AdminDashboardScreen(
+            onDismiss = { showAdminDashboard = false }
+        )
+        return
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -664,7 +733,13 @@ fun QuranAppDashboard(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             floatingActionButton = {
-            // Smaller, elegant Floating Action Button (FAB) styled in Gold to match design
+            val fabInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val fabPressed by fabInteraction.collectIsPressedAsState()
+            val fabScale by animateFloatAsState(
+                targetValue = if (fabPressed) 0.94f else 1f,
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                label = "fab_scale"
+            )
             FloatingActionButton(
                 onClick = {
                     selectedCardToEdit = null
@@ -674,12 +749,17 @@ fun QuranAppDashboard(
                         AdManager.openGreenChallengeDialog()
                     }
                 },
+                interactionSource = fabInteraction,
                 containerColor = Color(0xFFD4AF37),
                 contentColor = Color.Black,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .testTag("add_card_fab")
                     .padding(bottom = 16.dp, end = 16.dp)
+                    .graphicsLayer {
+                        scaleX = fabScale
+                        scaleY = fabScale
+                    }
                     .shadow(8.dp, RoundedCornerShape(16.dp))
             ) {
                 Row(
@@ -862,6 +942,23 @@ fun QuranAppDashboard(
                             )
                         }
 
+                        // Small white Star icon button matching the Settings icon button style
+                        IconButton(
+                            onClick = { showSubscriptionDialog = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("remove_ads_star_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "إزالة الإعلانات والترقية",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
                         // Gear settings icon for import/export
                         IconButton(
                             onClick = { showSettingsDialog = true },
@@ -878,6 +975,68 @@ fun QuranAppDashboard(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
+
+                // Subtle active Multi-Room status pill (only visible while Hotspot or multi-room sync is active)
+                AnimatedVisibility(
+                    visible = isHotspotModeActive || connectedMultiRoomReceivers.isNotEmpty(),
+                    enter = fadeIn(tween(260)) + expandVertically(spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)),
+                    exit = fadeOut(tween(200)) + shrinkVertically()
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (isHotspotModeActive) {
+                                    showHotspotReceiverScreen = true
+                                } else {
+                                    showConnectHotspotScreen = true
+                                }
+                            },
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF0E3E26).copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, Color(0xFF81C784).copy(alpha = 0.7f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = if (isHotspotModeActive) Icons.Default.WifiTethering else Icons.Default.Speaker,
+                                    contentDescription = null,
+                                    tint = Color(0xFF81C784),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isHotspotModeActive) {
+                                        connectedPrimaryName?.let { "نقطة اتصال متصلة بـ $it" }
+                                            ?: "وضع نقطة الاتصال مفعّل (جاهز للربط)"
+                                    } else {
+                                        "مزامنة الصوت نشطة مع ${connectedMultiRoomReceivers.size} جهاز"
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFC8E6C9),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "إدارة",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFFDF7A)
+                            )
+                        }
+                    }
+                }
 
 
 
@@ -999,6 +1158,14 @@ fun QuranAppDashboard(
                                         showActionMenuDialog = true
                                     },
                                     modifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = tween(260),
+                                            fadeOutSpec = tween(180),
+                                            placementSpec = spring(
+                                                dampingRatio = 0.78f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
                                         .graphicsLayer {
                                             this.translationY = translationY
                                             this.scaleX = animatedScale
@@ -1046,12 +1213,19 @@ fun QuranAppDashboard(
         AddEditCardDialogSimple(
             viewModel = viewModel,
             card = selectedCardToEdit,
+            existingCards = cards,
             onDismiss = { showAddEditDialog = false },
-            onSave = { title, surahNumber, reciter, triggerWord, scheduledHour, scheduledPeriod ->
+            onSave = { title, surahNumber, reciter, triggerWord, scheduledHour, scheduledPeriod, scheduledMinute, scheduledDays, durationMs ->
                 if (selectedCardToEdit == null) {
-                    viewModel.addCard(title, surahNumber, null, null, reciter, triggerWord, null, scheduledHour, scheduledPeriod)
+                    viewModel.addCard(
+                        title, surahNumber, null, null, reciter, triggerWord, null,
+                        scheduledHour, scheduledPeriod, scheduledMinute, scheduledDays, durationMs
+                    )
                 } else {
-                    viewModel.updateCard(selectedCardToEdit!!, title, surahNumber, null, null, reciter, triggerWord, null, scheduledHour, scheduledPeriod)
+                    viewModel.updateCard(
+                        selectedCardToEdit!!, title, surahNumber, null, null, reciter, triggerWord, null,
+                        scheduledHour, scheduledPeriod, scheduledMinute, scheduledDays, durationMs
+                    )
                 }
                 showAddEditDialog = false
             }
@@ -1070,6 +1244,9 @@ fun QuranAppDashboard(
             }
         )
     }
+    com.example.ui.PostAdUpgradePromptDialog(
+        onUpgradeClick = { showSubscriptionDialog = true }
+    )
     AdLoadingOverlay()
 
     if (showSettingsDialog) {
@@ -1078,6 +1255,18 @@ fun QuranAppDashboard(
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             ImmersiveDialogEffect()
+            var dialogEntered by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { dialogEntered = true }
+            val dialogScale by animateFloatAsState(
+                targetValue = if (dialogEntered) 1f else 0.92f,
+                animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessMediumLow),
+                label = "settings_scale"
+            )
+            val dialogAlpha by animateFloatAsState(
+                targetValue = if (dialogEntered) 1f else 0f,
+                animationSpec = tween(220),
+                label = "settings_alpha"
+            )
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -1088,6 +1277,11 @@ fun QuranAppDashboard(
                             .fillMaxWidth(0.90f)
                             .widthIn(max = 420.dp)
                             .padding(vertical = 12.dp)
+                            .graphicsLayer {
+                                scaleX = dialogScale
+                                scaleY = dialogScale
+                                alpha = dialogAlpha
+                            }
                             .border(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.5f), RoundedCornerShape(24.dp)),
                         shape = RoundedCornerShape(24.dp),
                         color = Color(0xFF0A2E1C).copy(alpha = 0.98f)
@@ -1131,6 +1325,66 @@ fun QuranAppDashboard(
                                 color = Color.White.copy(alpha = 0.85f),
                                 lineHeight = 20.sp
                             )
+
+                            // Multi-Room Synchronized Audio Controls
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFF072315),
+                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.55f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "بث القرآن في كل الغرف (بدون تأخير)",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFFDF7A)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            showSettingsDialog = false
+                                            showHotspotReceiverScreen = true
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hotspot_receiver_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFD4AF37).copy(alpha = 0.22f),
+                                            contentColor = Color(0xFFFFDF7A)
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.65f))
+                                    ) {
+                                        Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFFD4AF37))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("تحويل هذا الجهاز إلى نقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            showSettingsDialog = false
+                                            showConnectHotspotScreen = true
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("hotspot_connect_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF2E7D32).copy(alpha = 0.35f),
+                                            contentColor = Color(0xFFC8E6C9)
+                                        ),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF81C784).copy(alpha = 0.7f))
+                                    ) {
+                                        Icon(Icons.Default.Speaker, contentDescription = null, modifier = Modifier.size(19.dp), tint = Color(0xFF81C784))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("توصيل بنقطة اتصال", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    }
+                                }
+                            }
 
                             // 1. Export Button (إصدار وتصدير النسخة)
                             Button(
@@ -1209,62 +1463,258 @@ fun QuranAppDashboard(
                                 Text("خدمة العملاء والمساعدة (تليجرام)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
 
-                            Spacer(modifier = Modifier.height(4.dp))
+                            // 4. More Apps Button (المزيد من التطبيقات)
+                            Button(
+                                onClick = {
+                                    openMoreAppsInPlayStore(context)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("more_apps_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White.copy(alpha = 0.08f),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                            ) {
+                                Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(20.dp), tint = Color(0xFFD4AF37))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("المزيد من التطبيقات", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            }
 
-                            // Version & Ad Status Card (Cannot remove ads in ad-supported version)
-                            val isBuildAdFree = AdManager.isBuildAdFree
+                            // 5. Voluntary Support Me Card (ادعمني بمشاهدة إعلانات)
+                            val supportAdsWatched by AdManager.supportAdsWatchedCount.collectAsStateWithLifecycle()
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
-                                color = if (isBuildAdFree) Color(0xFFD4AF37).copy(alpha = 0.12f) else Color.White.copy(alpha = 0.08f),
-                                border = BorderStroke(1.2.dp, if (isBuildAdFree) Color(0xFFD4AF37).copy(alpha = 0.5f) else Color.White.copy(alpha = 0.2f))
+                                color = Color(0xFF072315),
+                                border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.65f))
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
                                             Icon(
-                                                imageVector = if (isBuildAdFree) Icons.Default.Star else Icons.Default.Info,
-                                                contentDescription = null,
-                                                tint = if (isBuildAdFree) Color(0xFFD4AF37) else Color(0xFF81C784),
-                                                modifier = Modifier.size(18.dp)
+                                                imageVector = Icons.Default.Favorite,
+                                                contentDescription = "ادعمني",
+                                                tint = Color(0xFFD4AF37),
+                                                modifier = Modifier.size(20.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = if (isBuildAdFree) "نسخة VIP الحصرية (بدون إعلانات)" else "النسخة المجانية المدعومة بالإعلانات",
+                                                text = "ادعمني",
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp,
-                                                color = if (isBuildAdFree) Color(0xFFD4AF37) else Color.White
+                                                fontSize = 15.sp,
+                                                color = Color(0xFFFFDF7A)
                                             )
                                         }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = if (isBuildAdFree) 
-                                                "إصدار خاص بدون إعلانات وبطاقات غير محدودة." 
-                                            else 
-                                                "الإعلانات مفعّلة وثابتة لدعم التطبيق، ولا يمكن إيقافها أو حذفها من هذه النسخة.",
-                                            fontSize = 12.sp,
-                                            color = Color.White.copy(alpha = 0.8f),
-                                            lineHeight = 16.sp
-                                        )
+                                        if (supportAdsWatched > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFF2E7D32).copy(alpha = 0.35f),
+                                                border = BorderStroke(1.dp, Color(0xFF81C784))
+                                            ) {
+                                                Text(
+                                                    text = "شاهدت $supportAdsWatched إعلان ✓",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF81C784),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                    if (isBuildAdFree) {
+
+                                    Text(
+                                        text = "التطبيق خالٍ تماماً من الإعلانات الإجبارية. إذا أحببت دعم استمرار التطبيق وتطويره، يمكنك الضغط هنا لمشاهدة إعلانات طوعية وقتما تشاء.",
+                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        lineHeight = 18.sp
+                                    )
+
+                                    Button(
+                                        onClick = {
+                                            if (activity != null) {
+                                                AdManager.watchSupportAd(activity)
+                                            } else {
+                                                Toast.makeText(context, "تعذر تشغيل الإعلان حالياً", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("support_me_ads_button"),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFD4AF37),
+                                            contentColor = Color.Black
+                                        ),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Favorite,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = Color.Black
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        AnimatedContent(
+                                            targetState = if (supportAdsWatched > 0) "مشاهدة إعلان آخر لدعم التطبيق" else "ادعمني بمشاهدة إعلان",
+                                            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
+                                            label = "support_btn_text"
+                                        ) { labelText ->
+                                            Text(
+                                                text = labelText,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.5.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            // Google Play VIP Subscription & Promo Code Card
+                            val isBuildAdFree = AdManager.isBuildAdFree
+                            val isPromoActive by PromoCodeManager.isPromoActive.collectAsStateWithLifecycle()
+                            val promoRemainingMillis by PromoCodeManager.remainingMillis.collectAsStateWithLifecycle()
+                            val isAnyVipActive = isSubscribed || isBuildAdFree || isPromoActive
+
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isAnyVipActive) Color(0xFF072B19) else Color(0xFF0A2E1C),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isAnyVipActive) Color(0xFF81C784).copy(alpha = 0.5f)
+                                    else Color(0xFFD4AF37).copy(alpha = 0.45f)
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isAnyVipActive) Icons.Default.CheckCircle else Icons.Default.Star,
+                                                contentDescription = null,
+                                                tint = if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFD4AF37),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Column {
+                                                Text(
+                                                    text = when {
+                                                        isSubscribed || isBuildAdFree -> "اشتراك VIP نشط"
+                                                        isPromoActive -> "إزالة الإعلانات بالكود"
+                                                        else -> "إزالة الإعلانات (VIP)"
+                                                    },
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.sp,
+                                                    color = if (isAnyVipActive) Color(0xFF81C784) else Color.White
+                                                )
+                                                Text(
+                                                    text = when {
+                                                        isSubscribed || isBuildAdFree -> "بدون إعلانات • بطاقات غير محدودة"
+                                                        isPromoActive -> "${PromoCodeManager.formatRemainingArabic(promoRemainingMillis)} • بدون إعلانات"
+                                                        else -> "اشتراك شهري أو تفعيل كود الإزالة"
+                                                    },
+                                                    fontSize = 11.sp,
+                                                    color = Color.White.copy(alpha = 0.72f)
+                                                )
+                                            }
+                                        }
+
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFFD4AF37).copy(alpha = 0.25f),
-                                            border = BorderStroke(1.dp, Color(0xFFD4AF37))
+                                            color = if (isAnyVipActive) Color(0xFF2E7D32).copy(alpha = 0.3f) else Color(0xFFD4AF37).copy(alpha = 0.2f),
+                                            border = BorderStroke(1.dp, if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFD4AF37).copy(alpha = 0.5f))
                                         ) {
                                             Text(
-                                                text = "VIP",
+                                                text = if (isAnyVipActive) "مفعّل ✓" else (subscriptionPrice ?: "2.50 د.أ / شهرياً"),
                                                 fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                color = Color(0xFFD4AF37),
+                                                fontSize = 11.5.sp,
+                                                color = if (isAnyVipActive) Color(0xFF81C784) else Color(0xFFFFDF7A),
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                showSettingsDialog = false
+                                                showSubscriptionDialog = true
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp),
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFFD4AF37),
+                                                contentColor = Color.Black
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isAnyVipActive) "التفاصيل" else "الاشتراك / إدخال كود",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                com.example.data.BillingManager.restorePurchases { _, msg ->
+                                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(44.dp),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.5f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFFE082)),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp),
+                                                tint = Color(0xFFFFE082)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "استعادة المشتريات",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
                                     }
@@ -1329,13 +1779,24 @@ fun QuranAppDashboard(
             onDismiss = { showLinkingDialog = false },
             onOpenBroadcastEditor = { showBroadcastEditorDialog = true },
             isAdminUnlocked = isAdminUnlocked,
-            onAdminUnlocked = { isAdminUnlocked = true }
+            onAdminUnlocked = { isAdminUnlocked = true },
+            onOpenAdminDashboard = { showAdminDashboard = true }
         )
+    }
+
+    if (!showHotspotReceiverScreen) {
+        IncomingHotspotApprovalOverlay()
     }
 
     if (showAiSupportDialog) {
         AiCustomerSupportDialog(
             onDismiss = { showAiSupportDialog = false }
+        )
+    }
+
+    if (showSubscriptionDialog) {
+        com.example.ui.SubscriptionDialog(
+            onDismiss = { showSubscriptionDialog = false }
         )
     }
 
@@ -1489,6 +1950,40 @@ fun QuranAppDashboard(
 }
 }
 }
+        // Full-screen smooth-animated Multi-Room Hotspot screens (NOT popups)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showHotspotReceiverScreen,
+            modifier = Modifier.fillMaxSize().zIndex(50f),
+            enter = slideInHorizontally(
+                initialOffsetX = { -it / 3 },
+                animationSpec = tween(290)
+            ) + fadeIn(tween(240)),
+            exit = slideOutHorizontally(
+                targetOffsetX = { -it / 3 },
+                animationSpec = tween(240)
+            ) + fadeOut(tween(200))
+        ) {
+            HotspotNodeFullScreen(
+                onBack = { showHotspotReceiverScreen = false }
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showConnectHotspotScreen,
+            modifier = Modifier.fillMaxSize().zIndex(50f),
+            enter = slideInHorizontally(
+                initialOffsetX = { -it / 3 },
+                animationSpec = tween(290)
+            ) + fadeIn(tween(240)),
+            exit = slideOutHorizontally(
+                targetOffsetX = { -it / 3 },
+                animationSpec = tween(240)
+            ) + fadeOut(tween(200))
+        ) {
+            ConnectToHotspotFullScreen(
+                onBack = { showConnectHotspotScreen = false }
+            )
+        }
 }
 }
 
@@ -1501,23 +1996,50 @@ fun QuranCardWideRowItem(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cardInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val isPressed by cardInteraction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+        label = "card_press_scale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (isPlaying) Color(0x331B3D2A) else Color.Transparent,
+        animationSpec = tween(280),
+        label = "card_bg_color"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isPlaying) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.18f),
+        animationSpec = tween(280),
+        label = "card_border_color"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isPlaying) 2.0.dp else 1.0.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "card_border_width"
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (isPlaying) Color(0xFFD4AF37) else Color.White,
+        animationSpec = tween(260),
+        label = "card_title_color"
+    )
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(86.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (isPlaying) Color(0x331B3D2A) else Color.Transparent
-            )
+            .background(bgColor)
             .border(
-                BorderStroke(
-                    width = if (isPlaying) 2.0.dp else 1.0.dp,
-                    color = if (isPlaying) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.18f)
-                ),
+                BorderStroke(width = borderWidth, color = borderColor),
                 shape = RoundedCornerShape(16.dp)
             )
             .combinedClickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                interactionSource = cardInteraction,
                 indication = null,
                 onClick = onCardClick,
                 onLongClick = onLongClick
@@ -1542,31 +2064,71 @@ fun QuranCardWideRowItem(
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 
-                if (isPlaying) {
-                    Icon(
-                        imageVector = Icons.Default.VolumeUp,
-                        contentDescription = "جاري التشغيل",
-                        tint = Color(0xFFD4AF37),
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
+                AnimatedVisibility(
+                    visible = isPlaying,
+                    enter = fadeIn(tween(220)) + scaleIn(
+                        initialScale = 0.6f,
+                        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium)
+                    ),
+                    exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.6f)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.VolumeUp,
+                            contentDescription = "جاري التشغيل",
+                            tint = Color(0xFFD4AF37),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                    }
                 }
                 
-                Text(
-                    text = card.title,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isPlaying) Color(0xFFD4AF37) else Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val scheduleBadge = remember(card.scheduledHour, card.scheduledMinute, card.scheduledPeriod, card.scheduledDays) {
+                    ScheduleUtils.formatCardBadge(
+                        card.scheduledHour,
+                        card.scheduledMinute,
+                        card.scheduledPeriod,
+                        card.scheduledDays
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = card.title,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (scheduleBadge != null) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.AccessTime,
+                                contentDescription = "موعد التشغيل التلقائي",
+                                tint = Color(0xFFFFDF7A).copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = scheduleBadge,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFFFFDF7A).copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             IconButton(
                 onClick = onLongClick,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
@@ -1584,8 +2146,19 @@ fun QuranCardWideRowItem(
 fun AddEditCardDialogSimple(
     viewModel: QuranCardViewModel,
     card: QuranCard?,
+    existingCards: List<QuranCard> = emptyList(),
     onDismiss: () -> Unit,
-    onSave: (title: String, surahNumber: String, reciter: String?, notificationTriggerWord: String?, scheduledHour: Int?, scheduledPeriod: String?) -> Unit
+    onSave: (
+        title: String,
+        surahNumber: String,
+        reciter: String?,
+        notificationTriggerWord: String?,
+        scheduledHour: Int?,
+        scheduledPeriod: String?,
+        scheduledMinute: Int,
+        scheduledDays: String?,
+        durationMs: Long
+    ) -> Unit
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf(card?.title ?: "") }
@@ -1634,13 +2207,58 @@ fun AddEditCardDialogSimple(
 
     var expandedSchedule by remember { mutableStateOf(card?.scheduledHour != null) }
     var selectedTimePeriod by remember { mutableStateOf(card?.scheduledPeriod ?: "صباح") } // "صباح" or "مساء"
-    var selectedHour by remember { mutableIntStateOf(card?.scheduledHour ?: 3) } // 1, 2, 3, 4, 5...
+    var selectedHour by remember { mutableIntStateOf(card?.scheduledHour ?: 7) } // 1..12
+    var selectedMinute by remember { mutableIntStateOf(card?.scheduledMinute ?: 0) } // 0..59
+    var selectedDays by remember { mutableStateOf(ScheduleUtils.parseDays(card?.scheduledDays)) }
 
     var customAudioUri by remember { mutableStateOf<String?>(
         if (card?.clipboardText?.startsWith("content://") == true || card?.clipboardText?.startsWith("file://") == true) {
             card.clipboardText
         } else null
     ) }
+
+    var measuredDurationMs by remember(card?.id) {
+        mutableLongStateOf(card?.durationMs ?: 0L)
+    }
+    var isMeasuringDuration by remember { mutableStateOf(false) }
+    var overlapAlertToShow by remember { mutableStateOf<ScheduleOverlapResult?>(null) }
+
+    val activeSource = customAudioUri ?: selectedSurahNumber
+    LaunchedEffect(selectedReciter, activeSource) {
+        isMeasuringDuration = true
+        val measured = SurahDurationManager.getDurationMs(
+            context = context,
+            reciterId = selectedReciter,
+            surahOrUri = activeSource,
+            youtubeUrl = card?.youtubeUrl
+        )
+        measuredDurationMs = measured
+        isMeasuringDuration = false
+    }
+
+    val overlapResult = remember(
+        expandedSchedule,
+        existingCards,
+        card?.id,
+        selectedHour,
+        selectedMinute,
+        selectedTimePeriod,
+        selectedDays,
+        measuredDurationMs
+    ) {
+        if (!expandedSchedule) null
+        else {
+            ScheduleUtils.findScheduleOverlap(
+                editingCardId = card?.id,
+                candidateHour = selectedHour,
+                candidateMinute = selectedMinute,
+                candidatePeriod = selectedTimePeriod,
+                candidateDays = ScheduleUtils.serializeDays(selectedDays),
+                candidateDurationMs = measuredDurationMs,
+                existingCards = existingCards
+            )
+        }
+    }
 
     var imageUri by remember { mutableStateOf(card?.imageUri) }
 
@@ -1893,6 +2511,59 @@ fun AddEditCardDialogSimple(
                     }
                 }
 
+                // Exact Surah / Audio Duration Readout Pill
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("surah_duration_pill"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF061E12),
+                    border = BorderStroke(1.dp, Color(0xFFD4AF37).copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (isMeasuringDuration) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color(0xFFD4AF37),
+                                strokeWidth = 2.dp
+                            )
+                            Text(
+                                text = "جاري قياس مدة السورة بدقة...",
+                                fontSize = 13.sp,
+                                color = Color(0xFFFFDF7A),
+                                fontWeight = FontWeight.Medium
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.AccessTime,
+                                contentDescription = "مدة السورة",
+                                tint = Color(0xFFD4AF37),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            val durationText = when {
+                                measuredDurationMs > 0L ->
+                                    "مدة السورة: ${SurahDurationManager.formatDurationExact(measuredDurationMs)}"
+                                activeSource == "-1" || activeSource == "-2" ->
+                                    "بث إذاعي مباشر (بدون مدة محددة)"
+                                else ->
+                                    "تعذر قياس المدة حالياً (تأكد من الاتصال أو التحميل)"
+                            }
+                            Text(
+                                text = durationText,
+                                fontSize = 13.sp,
+                                color = if (measuredDurationMs > 0L) Color(0xFFFFDF7A) else Color.White.copy(alpha = 0.75f),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
                 // Additional Settings (Notification Trigger)
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1958,149 +2629,47 @@ fun AddEditCardDialogSimple(
                     }
                 }
 
-                // Expandable Schedule Automation Feature (Compact like Additional Settings)
+                // Expandable Advanced Schedule Automation Feature (Exact Hour, Minute & Days of Week)
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { expandedSchedule = !expandedSchedule }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(vertical = 8.dp)
+                            .testTag("toggle_schedule_section"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = if (expandedSchedule) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
-                            contentDescription = null,
-                            tint = Color(0xFFD4AF37),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "الجدولة والتشغيل التلقائي",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFD4AF37)
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (expandedSchedule) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward,
+                                contentDescription = null,
+                                tint = Color(0xFFD4AF37),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "الجدولة والتشغيل التلقائي (الساعة، الدقيقة والأيام)",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFD4AF37)
+                            )
+                        }
                     }
 
                     if (expandedSchedule) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, start = 4.dp, end = 4.dp)
-                        ) {
-                            // 12 Numbers (Hours 1 to 12 in 2 rows: 1..6 on top, 7..12 on bottom)
-                            Text(
-                                text = "اختر الساعة: (الساعة $selectedHour:00 $selectedTimePeriod)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFD4AF37)
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            // Row 1: 1 to 6
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                (1..6).forEach { hour ->
-                                    val isHourSelected = selectedHour == hour
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(34.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isHourSelected) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.08f))
-                                            .border(
-                                                width = if (isHourSelected) 1.2.dp else 1.dp,
-                                                color = if (isHourSelected) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.15f),
-                                                shape = RoundedCornerShape(8.dp)
-                                            )
-                                            .clickable { selectedHour = hour },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "$hour",
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isHourSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isHourSelected) Color.Black else Color.White
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            // Row 2: 7 to 12
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                (7..12).forEach { hour ->
-                                    val isHourSelected = selectedHour == hour
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(34.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isHourSelected) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.08f))
-                                            .border(
-                                                width = if (isHourSelected) 1.2.dp else 1.dp,
-                                                color = if (isHourSelected) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.15f),
-                                                shape = RoundedCornerShape(8.dp)
-                                            )
-                                            .clickable { selectedHour = hour },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "$hour",
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isHourSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isHourSelected) Color.Black else Color.White
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            // Period selector (صباح / مساء) - directly below the hour numbers
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf("صباح", "مساء").forEach { period ->
-                                    val isSelected = selectedTimePeriod == period
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(34.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isSelected) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.08f))
-                                            .border(
-                                                width = if (isSelected) 1.2.dp else 1.dp,
-                                                color = if (isSelected) Color(0xFFD4AF37) else Color.White.copy(alpha = 0.15f),
-                                                shape = RoundedCornerShape(8.dp)
-                                            )
-                                            .clickable { selectedTimePeriod = period },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = period,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) Color.Black else Color.White
-                                        )
-                                    }
-                                }
-                            }
-
-                            Text(
-                                text = "سيتم تفعيل وتشغيل التلاوة يومياً في تمام الساعة $selectedHour:00 $selectedTimePeriod.",
-                                fontSize = 11.sp,
-                                color = Color.White.copy(alpha = 0.6f),
-                                modifier = Modifier.padding(top = 6.dp, start = 4.dp)
-                            )
-                        }
+                        SchedulePickerSection(
+                            selectedHour = selectedHour,
+                            onHourChange = { selectedHour = it },
+                            selectedMinute = selectedMinute,
+                            onMinuteChange = { selectedMinute = it },
+                            selectedPeriod = selectedTimePeriod,
+                            onPeriodChange = { selectedTimePeriod = it },
+                            selectedDays = selectedDays,
+                            onDaysChange = { selectedDays = it },
+                            candidateDurationMs = measuredDurationMs,
+                            overlapResult = overlapResult
+                        )
                     }
                 }
 
@@ -2124,22 +2693,35 @@ fun AddEditCardDialogSimple(
 
                     Button(
                         onClick = {
-                            if (title.isNotBlank()) {
-                                val finalTrigger = triggerWord.ifBlank { null }
-                                val schHour = if (expandedSchedule) selectedHour else null
-                                val schPeriod = if (expandedSchedule) selectedTimePeriod else null
-                                
-                                if (customAudioUri != null) {
-                                    onSave(title, customAudioUri!!, selectedReciter, finalTrigger, schHour, schPeriod)
-                                } else {
-                                    onSave(title, selectedSurahNumber, selectedReciter, finalTrigger, schHour, schPeriod)
-                                }
-
-                                if (expandedSchedule) {
-                                    Toast.makeText(context, "تم حفظ البطاقة وجدولتها للتشغيل التلقائي الساعة $selectedHour:00 $selectedTimePeriod", Toast.LENGTH_LONG).show()
-                                }
-                            } else {
+                            if (title.isBlank()) {
                                 Toast.makeText(context, "الرجاء تعبئة العنوان", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            if (expandedSchedule && overlapResult != null) {
+                                overlapAlertToShow = overlapResult
+                                return@Button
+                            }
+
+                            val finalTrigger = triggerWord.ifBlank { null }
+                            val schHour = if (expandedSchedule) selectedHour else null
+                            val schPeriod = if (expandedSchedule) selectedTimePeriod else null
+                            val schMinute = if (expandedSchedule) selectedMinute else 0
+                            val schDays = if (expandedSchedule) ScheduleUtils.serializeDays(selectedDays) else null
+
+                            if (customAudioUri != null) {
+                                onSave(title, customAudioUri!!, selectedReciter, finalTrigger, schHour, schPeriod, schMinute, schDays, measuredDurationMs)
+                            } else {
+                                onSave(title, selectedSurahNumber, selectedReciter, finalTrigger, schHour, schPeriod, schMinute, schDays, measuredDurationMs)
+                            }
+
+                            if (expandedSchedule) {
+                                val formattedTime = ScheduleUtils.formatTime(selectedHour, selectedMinute, selectedTimePeriod)
+                                val formattedDays = ScheduleUtils.formatDaysSummary(schDays)
+                                Toast.makeText(
+                                    context,
+                                    "تم حفظ البطاقة وجدولتها الساعة $formattedTime ($formattedDays)",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
                         },
                         modifier = Modifier
@@ -2160,6 +2742,52 @@ fun AddEditCardDialogSimple(
         }
         }
     }
+    }
+
+    overlapAlertToShow?.let { conflict ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { overlapAlertToShow = null },
+            containerColor = Color(0xFF0A2E1C),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "تداخل المواعيد",
+                        tint = Color(0xFFFF8A80)
+                    )
+                    Text(
+                        text = "تحذير: يوجد تداخل في الموعد",
+                        color = Color(0xFFFFCDD2),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp
+                    )
+                }
+            },
+            text = {
+                val durInfo = if (conflict.existingDurationFormatted.isNotEmpty()) {
+                    "\nالمدة: ${conflict.existingDurationFormatted}"
+                } else ""
+                Text(
+                    text = "هذا الموعد يتداخل مع السورة «${conflict.conflictingCard.title}»\nوقت تشغيلها: من ${conflict.existingStartFormatted} إلى ${conflict.existingEndFormatted}$durInfo\n\nالرجاء اختيار وقت أو أيام مختلفة لتجنب التعارض.",
+                    color = Color.White,
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { overlapAlertToShow = null },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFD4AF37),
+                        contentColor = Color.Black
+                    )
+                ) {
+                    Text("تغيير الموعد", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 
     if (expandedReciter) {
@@ -2197,7 +2825,8 @@ fun LinkingDialog(
     onDismiss: () -> Unit,
     onOpenBroadcastEditor: () -> Unit = {},
     isAdminUnlocked: Boolean = false,
-    onAdminUnlocked: () -> Unit = {}
+    onAdminUnlocked: () -> Unit = {},
+    onOpenAdminDashboard: () -> Unit = {}
 ) {
     val context = LocalContext.current
     
@@ -2407,7 +3036,11 @@ fun LinkingDialog(
                         Button(
                             onClick = {
                                 val input = remoteId.trim()
-                                if (input == FirebaseAnnouncementManager.SECRET_CODE) {
+                                if (input.lowercase() == "zaid") {
+                                    Toast.makeText(context, "تم فتح لوحة التحكم الإدارية بنجاح", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                    onOpenAdminDashboard()
+                                } else if (input == FirebaseAnnouncementManager.SECRET_CODE) {
                                     FirebaseAnnouncementManager.setAdminUnlocked(context, true)
                                     onAdminUnlocked()
                                     Toast.makeText(context, "تم تفعيل لوحة نشر الرسائل بنجاح", Toast.LENGTH_LONG).show()
@@ -2758,6 +3391,37 @@ fun ImmersiveDialogEffect() {
                 )
             }
         }
+    }
+}
+
+internal const val MORE_APPS_INTENT_URI =
+    "intent://play.google.com/store/search?q=pub:zaidbnihani&c=apps#Intent;scheme=https;package=com.android.vending;end"
+private const val MORE_APPS_WEB_URL =
+    "https://play.google.com/store/search?q=pub:zaidbnihani&c=apps"
+
+internal fun buildMoreAppsIntent(): Intent {
+    return Intent.parseUri(MORE_APPS_INTENT_URI, Intent.URI_INTENT_SCHEME).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
+
+internal fun openMoreAppsInPlayStore(context: Context) {
+    try {
+        context.startActivity(buildMoreAppsIntent())
+    } catch (_: android.content.ActivityNotFoundException) {
+        try {
+            val webIntent = Intent(
+                Intent.ACTION_VIEW,
+                android.net.Uri.parse(MORE_APPS_WEB_URL)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(webIntent)
+        } catch (e: Exception) {
+            Toast.makeText(context, "تعذر فتح متجر التطبيقات", Toast.LENGTH_SHORT).show()
+        }
+    } catch (e: Exception) {
+        Toast.makeText(context, "تعذر فتح متجر التطبيقات: ${e.localizedMessage}", Toast.LENGTH_SHORT).show()
     }
 }
 

@@ -408,13 +408,14 @@ fun GreenChallengeAdDialog(
 @Composable
 fun AdLoadingOverlay() {
     val isAdLoading by AdManager.isAdLoading.collectAsState()
+    val statusMsg by AdManager.adStatusMessage.collectAsState()
     val showOneHourDialog by AdManager.showOneHourDialog.collectAsState()
     val showGreenChallengeDialog by AdManager.showGreenChallengeDialog.collectAsState()
 
     if (isAdLoading && !showOneHourDialog && !showGreenChallengeDialog) {
         Dialog(
-            onDismissRequest = { /* Loading ad in progress - cannot dismiss */ },
-            properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+            onDismissRequest = { AdManager.cancelAdLoading() },
+            properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Surface(
@@ -422,27 +423,180 @@ fun AdLoadingOverlay() {
                     color = Color(0xFF072013),
                     border = BorderStroke(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.7f))
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            color = Color(0xFFD4AF37),
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Text(
-                            text = "جاري تجهيز الإعلان...",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = Color(0xFFD4AF37),
+                                strokeWidth = 2.5.dp
+                            )
+                            Spacer(modifier = Modifier.width(16.dp))
+                            Text(
+                                text = statusMsg ?: "جاري تحميل الإعلان...",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        TextButton(
+                            onClick = { AdManager.cancelAdLoading() }
+                        ) {
+                            Text(
+                                text = "إلغاء",
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
+
+/**
+ * Compact prompt shown right after an ad finishes:
+ * "لما يطلع للواحد إعلانات، بعد ما يخلص الإعلان يطلع له نافذة صغيرة هل بدك ترقي وتزيل الإعلانات؟"
+ */
+@Composable
+fun PostAdUpgradePromptDialog(
+    onUpgradeClick: () -> Unit
+) {
+    val showPrompt by AdManager.showPostAdUpgradePrompt.collectAsState()
+    val isVip by AdManager.isVipAdFree.collectAsState()
+
+    if (!showPrompt || isVip) return
+
+    Dialog(
+        onDismissRequest = { AdManager.dismissPostAdUpgradePrompt() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .widthIn(max = 360.dp)
+                        .border(1.2.dp, Color(0xFFD4AF37).copy(alpha = 0.55f), RoundedCornerShape(22.dp)),
+                    shape = RoundedCornerShape(22.dp),
+                    color = Color(0xFF0A2E1C).copy(alpha = 0.98f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "ترقية وإزالة الإعلانات",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFD4AF37)
+                                )
+                            }
+                            IconButton(
+                                onClick = { AdManager.dismissPostAdUpgradePrompt() },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "إغلاق",
+                                    tint = Color.White.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "هل ترغب في الترقية وإزالة جميع الإعلانات نهائياً؟ استمتع بتجربة استماع متواصلة وبطاقات غير محدودة بدون أي فواصل إعلانية.",
+                            fontSize = 13.sp,
+                            color = Color.White.copy(alpha = 0.88f),
+                            lineHeight = 20.sp,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    AdManager.dismissPostAdUpgradePrompt()
+                                    onUpgradeClick()
+                                },
+                                modifier = Modifier
+                                    .weight(1.3f)
+                                    .height(44.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFD4AF37),
+                                    contentColor = Color.Black
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "ترقية الآن",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { AdManager.dismissPostAdUpgradePrompt() },
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = Color.White.copy(alpha = 0.85f)
+                                )
+                            ) {
+                                Text(
+                                    text = "ليس الآن",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 

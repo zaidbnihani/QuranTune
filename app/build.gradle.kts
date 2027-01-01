@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.quranplayer.shmrzp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 21
-    versionName = "2.8.3"
+    versionCode = 42
+    versionName = "2.9.5"
 
     buildConfigField("boolean", "IS_DEFAULT_AD_FREE", "false")
 
@@ -70,11 +70,22 @@ android {
 
   buildTypes {
     debug {
+      isDebuggable = true
+      isMinifyEnabled = false
+      proguardFiles(
+        getDefaultProguardFile("proguard-android-optimize.txt"),
+        "proguard-rules.pro"
+      )
       signingConfig = signingConfigs.getByName("debugConfig")
     }
     release {
-      isCrunchPngs = false
-      isMinifyEnabled = false
+      isCrunchPngs = true
+      isDebuggable = false
+      isMinifyEnabled = true
+      proguardFiles(
+        getDefaultProguardFile("proguard-android-optimize.txt"),
+        "proguard-rules.pro"
+      )
       signingConfig = signingConfigs.getByName("release")
     }
   }
@@ -94,11 +105,16 @@ android {
   }
   packaging {
     jniLibs {
-      useLegacyPackaging = true
+      useLegacyPackaging = false
+      excludes += "**/*.so"
     }
     resources {
       excludes += "META-INF/INDEX.LIST"
       excludes += "META-INF/io.netty.versions.properties"
+      excludes += "META-INF/*.version"
+      excludes += "META-INF/com.android.tools/**"
+      excludes += "DebugProbesKt.bin"
+      excludes += "kotlin-tooling-metadata.json"
     }
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
@@ -120,10 +136,10 @@ dependencies {
   implementation(libs.zxing.core)
   implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  implementation(libs.androidx.camera.camera2)
-  implementation(libs.androidx.camera.core)
-  implementation(libs.androidx.camera.lifecycle)
-  implementation(libs.androidx.camera.view)
+  // implementation(libs.androidx.camera.camera2)
+  // implementation(libs.androidx.camera.core)
+  // implementation(libs.androidx.camera.lifecycle)
+  // implementation(libs.androidx.camera.view)
   implementation(libs.guava)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)
@@ -139,30 +155,41 @@ dependencies {
   // implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
-  implementation(libs.coil.compose)
-  implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
-  implementation(libs.firebase.messaging)
+  // implementation(libs.coil.compose)
+  // implementation(libs.converter.moshi)
+  // implementation(libs.firebase.ai)
+  // implementation(libs.firebase.messaging)
   implementation(libs.firebase.database)
-  implementation(libs.firebase.analytics)
+  // implementation(libs.firebase.analytics)
   // implementation(libs.firebase.firestore)
   implementation(libs.hivemq.mqtt.client)
   implementation(libs.kotlinx.coroutines.android)
   // implementation(libs.kotlinx.coroutines.play.services)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
+  // implementation(libs.logging.interceptor)
+  // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
-  implementation(libs.okhttp.sse)
+  // implementation(libs.okhttp.sse)
   // implementation(libs.play.services.location)
-  implementation(libs.retrofit)
-  implementation(libs.gson)
-  implementation(libs.converter.gson)
+  // implementation(libs.retrofit)
+  // implementation(libs.gson)
+  // implementation(libs.converter.gson)
   implementation(libs.androidx.media3.exoplayer)
-  implementation(libs.androidx.media3.ui)
+  // implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.media3.session)
-  implementation(libs.play.services.ads)
+  // implementation(libs.play.services.ads)
+  implementation(libs.appodeal.core)
+  implementation(libs.appodeal.iab)
+  implementation(libs.appodeal.bidon)
+  implementation(libs.appodeal.bidmachine)
+  implementation(libs.appodeal.unity.ads)
+  implementation(libs.appodeal.vungle)
+  implementation(libs.appodeal.dt.exchange)
+  implementation(libs.appodeal.mobilefuse)
+  implementation(libs.appodeal.chartboost)
+  // implementation(libs.appodeal.admob)
   implementation(libs.play.app.update)
+  implementation(libs.play.billing)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
@@ -180,5 +207,5 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
+  // "ksp"(libs.moshi.kotlin.codegen)
 }

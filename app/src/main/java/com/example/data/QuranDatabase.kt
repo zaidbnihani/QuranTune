@@ -5,7 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-@Database(entities = [QuranCard::class], version = 5, exportSchema = false)
+@Database(entities = [QuranCard::class], version = 7, exportSchema = false)
 abstract class QuranDatabase : RoomDatabase() {
     abstract fun quranCardDao(): QuranCardDao
 
@@ -35,31 +35,46 @@ abstract class QuranDatabase : RoomDatabase() {
             val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
                 override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) { migrateTable(db) }
             }
-            
+            val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) { migrateTable(db) }
+            }
+            val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) { migrateTable(db) }
+            }
+
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     QuranDatabase::class.java,
                     "quran_launcher_db"
-                                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3, MIGRATION_3_4, MIGRATION_1_4, MIGRATION_2_4, MIGRATION_4_5)
+                ).addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3,
+                    MIGRATION_3_4, MIGRATION_1_4, MIGRATION_2_4,
+                    MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+                )
                 .fallbackToDestructiveMigration(true)
                 .build()
                 INSTANCE = instance
                 instance
             }
         }
-        
+
         private fun migrateTable(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-            db.execSQL("CREATE TABLE IF NOT EXISTS `quran_cards_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `clipboardText` TEXT NOT NULL, `imageUri` TEXT, `presetResName` TEXT, `reciterIdentifier` TEXT, `notificationTriggerWord` TEXT, `youtubeUrl` TEXT, `sortOrder` INTEGER NOT NULL DEFAULT 0, `timestamp` INTEGER NOT NULL DEFAULT 0, `scheduledHour` INTEGER, `scheduledPeriod` TEXT)")
-            
+            db.execSQL("CREATE TABLE IF NOT EXISTS `quran_cards_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `clipboardText` TEXT NOT NULL, `imageUri` TEXT, `presetResName` TEXT, `reciterIdentifier` TEXT, `notificationTriggerWord` TEXT, `youtubeUrl` TEXT, `sortOrder` INTEGER NOT NULL DEFAULT 0, `timestamp` INTEGER NOT NULL DEFAULT 0, `scheduledHour` INTEGER, `scheduledPeriod` TEXT, `scheduledMinute` INTEGER NOT NULL DEFAULT 0, `scheduledDays` TEXT, `durationMs` INTEGER NOT NULL DEFAULT 0)")
+
             val cursor = db.query("PRAGMA table_info(quran_cards)")
             val columns = mutableListOf<String>()
             while (cursor.moveToNext()) {
                 columns.add(cursor.getString(1))
             }
             cursor.close()
-            
-            val validCols = setOf("id", "title", "clipboardText", "imageUri", "presetResName", "reciterIdentifier", "notificationTriggerWord", "youtubeUrl", "sortOrder", "timestamp", "scheduledHour", "scheduledPeriod")
+
+            val validCols = setOf(
+                "id", "title", "clipboardText", "imageUri", "presetResName",
+                "reciterIdentifier", "notificationTriggerWord", "youtubeUrl",
+                "sortOrder", "timestamp", "scheduledHour", "scheduledPeriod",
+                "scheduledMinute", "scheduledDays", "durationMs"
+            )
             val commonColumns = columns.filter { validCols.contains(it) }.joinToString(", ")
             
             if (commonColumns.isNotEmpty()) {

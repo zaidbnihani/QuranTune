@@ -27,4 +27,7 @@ interface QuranCardDao {
 
     @Query("SELECT MAX(sortOrder) FROM quran_cards")
     suspend fun getMaxSortOrder(): Int?
+
+    @Query("UPDATE quran_cards SET durationMs = :durationMs WHERE id = :id")
+    suspend fun updateDuration(id: Int, durationMs: Long)
 }

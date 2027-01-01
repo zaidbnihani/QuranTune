@@ -1,0 +1,2758 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>مشغل القران | لوحة التحكم والإدارة المركزية</title>
+  <meta name="description" content="لوحة التحكم المركزية المباشرة لتطبيق مشغل القران الكريم — متابعة المستخدمين النشطين، الأجهزة، الأرباح، الإعلانات، والرسائل الفورية.">
+  <meta name="theme-color" content="#18130D">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="تحكم القران">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Almarai:wght@300;400;700;800&family=Amiri:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/mqtt@5.3.4/dist/mqtt.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #18130D;
+      --bg-soft: #211A12;
+      --surface: #282015;
+      --surface-2: #32271A;
+      --ink: #FAF3E3;
+      --ink-dim: #D4C5AA;
+      --ink-faint: #9B8B70;
+      --gold: #D9A94B;
+      --gold-soft: #F2D28B;
+      --gold-glow: rgba(217, 169, 75, 0.22);
+      --teal: #3CA68B;
+      --teal-glow: rgba(60, 166, 139, 0.2);
+      --danger: #D9534F;
+      --danger-glow: rgba(217, 83, 79, 0.18);
+      --line: rgba(242, 210, 139, 0.13);
+      --line-gold: rgba(217, 169, 75, 0.36);
+
+      --font-sans: 'Almarai', system-ui, -apple-system, sans-serif;
+      --font-display: 'Amiri', Georgia, serif;
+      --maxw: 1320px;
+    }
+
+    html[data-theme="light"] {
+      --bg: #FAF5EA;
+      --bg-soft: #F2EADB;
+      --surface: #FFFFFF;
+      --surface-2: #F7EFE0;
+      --ink: #221A10;
+      --ink-dim: #5B4D39;
+      --ink-faint: #8C7B61;
+      --gold: #A8761A;
+      --gold-soft: #7A5410;
+      --gold-glow: rgba(168, 118, 26, 0.13);
+      --teal: #1F7A63;
+      --teal-glow: rgba(31, 122, 99, 0.14);
+      --danger: #C9302C;
+      --danger-glow: rgba(201, 48, 44, 0.12);
+      --line: rgba(90, 66, 28, 0.12);
+      --line-gold: rgba(168, 118, 26, 0.35);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      line-height: 1.7;
+      min-height: 100vh;
+      overflow-x: hidden;
+      background-image:
+        radial-gradient(950px 520px at 85% -5%, var(--gold-glow), transparent 65%),
+        radial-gradient(750px 450px at 10% 20%, var(--teal-glow), transparent 65%);
+      transition: background-color 0.3s ease, color 0.3s ease;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    button, input, textarea, select {
+      font-family: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    .container {
+      width: min(var(--maxw), 94vw);
+      margin-inline: auto;
+    }
+
+    /* ============ AUTH LOGIN & SETUP GATE OVERLAY ============ */
+    .auth-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      background:
+        radial-gradient(800px 450px at 50% 0%, var(--gold-glow), transparent 70%),
+        var(--bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      transition: opacity 0.35s ease, visibility 0.35s ease;
+    }
+
+    .auth-overlay.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .auth-card {
+      width: min(470px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--line-gold);
+      border-radius: 26px;
+      padding: 36px 28px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .auth-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      inset-inline: 0;
+      height: 4px;
+      background: linear-gradient(90deg, transparent, var(--gold), transparent);
+    }
+
+    .auth-brand {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      margin-bottom: 24px;
+    }
+
+    .auth-brand-icon {
+      width: 62px;
+      height: 62px;
+      border-radius: 18px;
+      background: var(--surface-2);
+      border: 1px solid var(--line-gold);
+      display: grid;
+      place-items: center;
+      margin-bottom: 12px;
+      box-shadow: 0 12px 28px var(--gold-glow);
+    }
+
+    .auth-brand-icon svg {
+      width: 34px;
+      height: 34px;
+    }
+
+    .auth-title {
+      font-family: var(--font-display);
+      font-size: 1.9rem;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.25;
+    }
+
+    .auth-title span {
+      color: var(--gold);
+    }
+
+    .auth-subtitle {
+      margin-top: 6px;
+      font-size: 0.9rem;
+      color: var(--ink-dim);
+    }
+
+    .auth-mode-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--line-gold);
+      color: var(--gold);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+
+    .form-group {
+      margin-bottom: 16px;
+    }
+
+    .form-label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--ink-dim);
+      margin-bottom: 8px;
+    }
+
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .input-wrap svg {
+      position: absolute;
+      right: 14px;
+      width: 18px;
+      height: 18px;
+      color: var(--gold);
+      pointer-events: none;
+    }
+
+    .form-input {
+      width: 100%;
+      padding: 13px 44px 13px 16px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      font-size: 0.95rem;
+      color: var(--ink);
+      outline: none;
+      transition: border-color 0.25s, box-shadow 0.25s;
+    }
+
+    .form-input:focus {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 3px var(--gold-glow);
+    }
+
+    .auth-error {
+      display: none;
+      margin-bottom: 16px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--danger-glow);
+      border: 1px solid rgba(217, 83, 79, 0.4);
+      color: #ff9c99;
+      font-size: 0.84rem;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    .auth-error.visible {
+      display: block;
+    }
+
+    .btn-gold {
+      width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 14px 22px;
+      border-radius: 14px;
+      background: linear-gradient(160deg, var(--gold-soft), var(--gold));
+      color: #181104;
+      font-weight: 800;
+      font-size: 0.95rem;
+      box-shadow: 0 10px 28px var(--gold-glow);
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+
+    .btn-gold:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 36px rgba(217, 169, 75, 0.35);
+    }
+
+    .btn-gold svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .auth-switch-link {
+      display: block;
+      text-align: center;
+      margin-top: 16px;
+      font-size: 0.82rem;
+      color: var(--ink-faint);
+      cursor: pointer;
+      text-decoration: underline;
+    }
+
+    .auth-switch-link:hover {
+      color: var(--gold);
+    }
+
+    /* ============ TOP HEADER ============ */
+    header.site-header {
+      position: sticky;
+      top: 0;
+      z-index: 80;
+      padding-top: env(safe-area-inset-top, 0px);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .header-in {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-block: 12px;
+    }
+
+    .header-right-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .right-menu-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 16px;
+      border-radius: 13px;
+      background: linear-gradient(160deg, var(--gold-soft), var(--gold));
+      color: #181104;
+      font-weight: 800;
+      font-size: 0.88rem;
+      box-shadow: 0 8px 22px var(--gold-glow);
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+
+    .right-menu-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 12px 28px rgba(217, 169, 75, 0.38);
+    }
+
+    .right-menu-btn svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1.05rem;
+    }
+
+    .brand svg {
+      width: 30px;
+      height: 30px;
+      flex-shrink: 0;
+    }
+
+    .brand em {
+      font-style: normal;
+      color: var(--gold);
+      font-family: var(--font-display);
+      font-size: 1.2rem;
+      font-weight: 700;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .install-header-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 13px;
+      border-radius: 11px;
+      background: var(--surface);
+      border: 1px solid var(--line-gold);
+      color: var(--gold);
+      font-size: 0.8rem;
+      font-weight: 800;
+      transition: 0.22s;
+    }
+
+    .install-header-btn:hover {
+      background: var(--gold);
+      color: #181104;
+    }
+
+    .install-header-btn svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--gold);
+      display: grid;
+      place-items: center;
+      transition: 0.25s;
+    }
+
+    .icon-btn:hover {
+      border-color: var(--gold);
+      transform: translateY(-1px);
+    }
+
+    .icon-btn svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    /* ============ RIGHT-SIDE SLIDE-OUT CONTROL DRAWER ============ */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(5px);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.28s ease, visibility 0.28s ease;
+    }
+
+    .drawer-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    .right-drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: min(360px, 86vw);
+      z-index: 950;
+      background: var(--bg-soft);
+      border-left: 1px solid var(--line-gold);
+      box-shadow: -20px 0 60px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      transform: translateX(105%);
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .right-drawer.open {
+      transform: translateX(0);
+    }
+
+    .drawer-header {
+      padding: 20px 18px 16px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .drawer-header-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-display);
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    .drawer-header-title svg {
+      width: 24px;
+      height: 24px;
+    }
+
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .drawer-group-label {
+      font-size: 0.73rem;
+      font-weight: 800;
+      color: var(--ink-faint);
+      padding: 6px 8px 2px;
+    }
+
+    .drawer-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 13px 14px;
+      border-radius: 15px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      text-align: right;
+      transition: 0.22s;
+    }
+
+    .drawer-item:hover {
+      border-color: var(--line-gold);
+      transform: translateX(-3px);
+    }
+
+    .drawer-item.active {
+      background:
+        radial-gradient(260px 130px at 100% 0%, var(--gold-glow), transparent 75%),
+        var(--surface-2);
+      border-color: var(--gold);
+    }
+
+    .drawer-item-ic {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line-gold);
+      display: grid;
+      place-items: center;
+      color: var(--gold);
+      flex-shrink: 0;
+    }
+
+    .drawer-item.active .drawer-item-ic {
+      background: linear-gradient(160deg, var(--gold-soft), var(--gold));
+      color: #181104;
+      border-color: var(--gold);
+    }
+
+    .drawer-item-ic svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .drawer-item-text {
+      flex: 1;
+    }
+
+    .drawer-item-title {
+      display: block;
+      font-size: 0.92rem;
+      font-weight: 800;
+      color: var(--ink);
+      margin-bottom: 2px;
+    }
+
+    .drawer-item-sub {
+      display: block;
+      font-size: 0.74rem;
+      color: var(--ink-dim);
+    }
+
+    .drawer-footer {
+      padding: 14px 16px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+    }
+
+    .drawer-admin-email {
+      font-size: 0.78rem;
+      color: var(--ink-dim);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ============ MAIN CONTENT & SECTIONS ============ */
+    main {
+      padding-block: 26px 100px;
+    }
+
+    .section-view {
+      display: none;
+      animation: fadeIn 0.28s ease both;
+    }
+
+    .section-view.active {
+      display: block;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .page-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-bottom: 22px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .page-header h1 {
+      font-family: var(--font-display);
+      font-size: clamp(1.5rem, 2.5vw, 2.15rem);
+      color: var(--ink);
+      line-height: 1.3;
+    }
+
+    .page-header h1 span {
+      color: var(--gold);
+    }
+
+    .page-header p {
+      color: var(--ink-dim);
+      font-size: 0.88rem;
+      margin-top: 4px;
+    }
+
+    /* ============ KPI STAT CARDS ============ */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      padding: 18px 20px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.25s, transform 0.25s;
+    }
+
+    .stat-card:hover {
+      border-color: var(--line-gold);
+      transform: translateY(-2px);
+    }
+
+    .stat-card.highlight {
+      border-color: var(--line-gold);
+      background:
+        radial-gradient(320px 160px at 100% 0%, var(--gold-glow), transparent 70%),
+        var(--surface);
+    }
+
+    .stat-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .stat-label {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--ink-dim);
+    }
+
+    .stat-ic {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--line-gold);
+      display: grid;
+      place-items: center;
+      color: var(--gold);
+      flex-shrink: 0;
+    }
+
+    .stat-ic svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .stat-value {
+      font-size: 1.75rem;
+      font-weight: 800;
+      color: var(--ink);
+      letter-spacing: -0.4px;
+      line-height: 1.2;
+    }
+
+    .stat-value.gold {
+      color: var(--gold);
+    }
+
+    .stat-value.teal {
+      color: var(--teal);
+    }
+
+    .stat-meta {
+      margin-top: 6px;
+      font-size: 0.76rem;
+      color: var(--ink-faint);
+    }
+
+    /* ============ PANELS & CARDS ============ */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 22px;
+      margin-bottom: 22px;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .panel-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-display);
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .panel-title svg {
+      width: 21px;
+      height: 21px;
+      color: var(--gold);
+    }
+
+    /* ============ AD MODE SWITCHER CARDS ============ */
+    .ad-mode-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 18px;
+    }
+
+    .ad-option-card {
+      background: var(--bg-soft);
+      border: 2px solid var(--line);
+      border-radius: 18px;
+      padding: 22px;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .ad-option-card:hover {
+      border-color: var(--line-gold);
+      transform: translateY(-2px);
+    }
+
+    .ad-option-card.selected {
+      background:
+        radial-gradient(380px 180px at 100% 0%, var(--gold-glow), transparent 70%),
+        var(--surface-2);
+      border-color: var(--gold);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+    }
+
+    .ad-option-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .ad-option-title {
+      font-size: 1.08rem;
+      font-weight: 800;
+      color: var(--ink);
+    }
+
+    .ad-option-badge {
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 800;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--ink-dim);
+      white-space: nowrap;
+    }
+
+    .ad-option-card.selected .ad-option-badge {
+      background: var(--gold);
+      border-color: var(--gold);
+      color: #181104;
+    }
+
+    .ad-option-desc {
+      font-size: 0.87rem;
+      color: var(--ink-dim);
+      margin-bottom: 14px;
+      line-height: 1.65;
+    }
+
+    .ad-keys-box {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 11px 13px;
+      font-family: monospace;
+      font-size: 0.76rem;
+      color: var(--gold-soft);
+      direction: ltr;
+      text-align: left;
+      line-height: 1.55;
+      overflow-x: auto;
+    }
+
+    /* ============ TABLES ============ */
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      -webkit-overflow-scrolling: touch;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: right;
+      font-size: 0.86rem;
+    }
+
+    th, td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+
+    th {
+      background: var(--bg-soft);
+      color: var(--gold);
+      font-weight: 800;
+      font-size: 0.78rem;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tbody tr:hover {
+      background: rgba(217, 169, 75, 0.04);
+    }
+
+    .status-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 700;
+    }
+
+    .status-tag.online {
+      background: var(--teal-glow);
+      color: var(--teal);
+      border: 1px solid rgba(60, 166, 139, 0.35);
+    }
+
+    .status-tag.offline {
+      background: var(--bg-soft);
+      color: var(--ink-faint);
+      border: 1px solid var(--line);
+    }
+
+    .status-tag.gold {
+      background: var(--gold-glow);
+      color: var(--gold);
+      border: 1px solid var(--line-gold);
+    }
+
+    /* ============ BROADCAST MESSAGES ============ */
+    .broadcast-textarea {
+      width: 100%;
+      min-height: 120px;
+      padding: 14px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      font-size: 0.94rem;
+      color: var(--ink);
+      resize: vertical;
+      outline: none;
+      margin-bottom: 14px;
+      line-height: 1.7;
+    }
+
+    .broadcast-textarea:focus {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 3px var(--gold-glow);
+    }
+
+    .template-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .template-chip {
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+      color: var(--ink-dim);
+      font-size: 0.76rem;
+      font-weight: 700;
+      transition: 0.2s;
+    }
+
+    .template-chip:hover {
+      border-color: var(--gold);
+      color: var(--gold);
+    }
+
+    .msg-item {
+      background: var(--bg-soft);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px 18px;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .msg-text {
+      font-size: 0.94rem;
+      color: var(--ink);
+      font-weight: 700;
+      margin-bottom: 6px;
+      white-space: pre-wrap;
+    }
+
+    .msg-meta {
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+    }
+
+    .msg-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line-gold);
+      background: var(--surface-2);
+      color: var(--gold);
+      font-size: 0.8rem;
+      font-weight: 700;
+      transition: 0.2s;
+    }
+
+    .btn-outline:hover {
+      background: var(--gold);
+      color: #181104;
+    }
+
+    .btn-danger {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(217, 83, 79, 0.4);
+      background: var(--danger-glow);
+      color: #ff9c99;
+      font-size: 0.8rem;
+      font-weight: 700;
+      transition: 0.2s;
+    }
+
+    .btn-danger:hover {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    /* ============ MOBILE BOTTOM NAVIGATION BAR (FOR PHONES) ============ */
+    .mobile-bottom-nav {
+      display: none;
+      position: fixed;
+      bottom: 0;
+      inset-inline: 0;
+      z-index: 85;
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-top: 1px solid var(--line-gold);
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+      justify-content: space-around;
+      align-items: center;
+    }
+
+    .mobile-nav-btn {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 6px 4px;
+      border-radius: 10px;
+      color: var(--ink-dim);
+      font-size: 0.68rem;
+      font-weight: 700;
+      transition: 0.2s;
+    }
+
+    .mobile-nav-btn svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .mobile-nav-btn.active {
+      color: var(--gold);
+      background: var(--gold-glow);
+    }
+
+    /* ============ INSTALL MODAL ============ */
+    .install-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 2500;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+
+    .install-modal-backdrop.open {
+      display: flex;
+    }
+
+    .install-modal {
+      width: min(420px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--line-gold);
+      border-radius: 22px;
+      padding: 24px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+    }
+
+    /* ============ TOAST NOTIFICATION ============ */
+    .toast-box {
+      position: fixed;
+      bottom: 82px;
+      left: 20px;
+      z-index: 3000;
+      background: var(--surface-2);
+      border: 1px solid var(--gold);
+      color: var(--ink);
+      padding: 13px 18px;
+      border-radius: 14px;
+      box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      transform: translateY(130%);
+      opacity: 0;
+      transition: all 0.3s ease;
+      max-width: calc(100vw - 40px);
+    }
+
+    .toast-box.show {
+      transform: translateY(0);
+      opacity: 1;
+    }
+
+    .toast-box svg {
+      width: 18px;
+      height: 18px;
+      color: var(--gold);
+      flex-shrink: 0;
+    }
+
+    /* ============ PHONE RESPONSIVE OPTIMIZATIONS ============ */
+    @media (max-width: 768px) {
+      .mobile-bottom-nav {
+        display: flex;
+      }
+
+      .brand span {
+        display: none;
+      }
+
+      .stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 11px;
+      }
+
+      .stat-card {
+        padding: 14px;
+        border-radius: 15px;
+      }
+
+      .stat-value {
+        font-size: 1.35rem;
+      }
+
+      .stat-label {
+        font-size: 0.75rem;
+      }
+
+      .stat-ic {
+        width: 30px;
+        height: 30px;
+      }
+
+      .panel {
+        padding: 16px;
+        border-radius: 16px;
+      }
+
+      .right-menu-btn {
+        padding: 9px 13px;
+        font-size: 0.82rem;
+      }
+
+      .install-header-btn span {
+        display: none;
+      }
+
+      .install-header-btn {
+        padding: 9px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ============ LOGIN & INITIAL CREDENTIAL SAVE OVERLAY ============ -->
+  <div id="authOverlay" class="auth-overlay">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="auth-brand-icon">
+          <svg viewBox="0 0 64 64" fill="none">
+            <rect x="14" y="14" width="36" height="36" stroke="#D9A94B" stroke-width="3.5"/>
+            <rect x="14" y="14" width="36" height="36" stroke="#D9A94B" stroke-width="3.5" transform="rotate(45 32 32)"/>
+            <path d="M27 24l14 8-14 8z" fill="#D9A94B"/>
+          </svg>
+        </div>
+        <h1 class="auth-title">مشغل القران <span>QuranTune</span></h1>
+        <p id="authSubtitle" class="auth-subtitle">بوابة الإدارة المركزية والتحكم الكامل بالتطبيق</p>
+        <div id="authModeBadge" class="auth-mode-badge">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <rect x="3" y="11" width="18" height="11" rx="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+          <span id="authBadgeText">تسجيل الدخول الإداري</span>
+        </div>
+      </div>
+
+      <div id="authError" class="auth-error"></div>
+
+      <form id="authForm" onsubmit="handleAuthSubmit(event)">
+        <div class="form-group">
+          <label class="form-label" for="authEmail">البريد الإلكتروني للإدارة</label>
+          <div class="input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="4" width="20" height="16" rx="3"/>
+              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+            </svg>
+            <input type="email" id="authEmail" class="form-input" placeholder="name@example.com" required autocomplete="username">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="authPassword">كلمة المرور</label>
+          <div class="input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="11" width="18" height="11" rx="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
+            <input type="password" id="authPassword" class="form-input" placeholder="••••••••" required minlength="4" autocomplete="current-password">
+          </div>
+        </div>
+
+        <button type="submit" id="authSubmitBtn" class="btn-gold">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>
+            <polyline points="10 17 15 12 10 7"/>
+            <line x1="15" y1="12" x2="3" y2="12"/>
+          </svg>
+          <span id="authSubmitText">دخول وحفظ بيانات الحساب</span>
+        </button>
+      </form>
+
+      <!-- Secured: Password cannot be changed from login screen before authentication -->
+      <span id="resetAuthModeLink" class="auth-switch-link" style="display: none !important;"></span>
+    </div>
+  </div>
+
+  <!-- ============ RIGHT-SIDE SLIDE-OUT CONTROL DRAWER ============ -->
+  <div id="drawerBackdrop" class="drawer-backdrop" onclick="closeControlDrawer()"></div>
+
+  <aside id="rightDrawer" class="right-drawer" aria-label="قائمة التحكم">
+    <div class="drawer-header">
+      <div class="drawer-header-title">
+        <svg viewBox="0 0 64 64" fill="none">
+          <rect x="14" y="14" width="36" height="36" stroke="#D9A94B" stroke-width="3.5"/>
+          <rect x="14" y="14" width="36" height="36" stroke="#D9A94B" stroke-width="3.5" transform="rotate(45 32 32)"/>
+          <path d="M27 24l14 8-14 8z" fill="#D9A94B"/>
+        </svg>
+        <span>قائمة التحكم</span>
+      </div>
+      <button class="icon-btn" onclick="closeControlDrawer()" title="إغلاق القائمة">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="drawer-group-label">البيانات والتحكم المباشر</div>
+
+      <button class="drawer-item active" data-sec="users" onclick="selectSection('users', this)">
+        <div class="drawer-item-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+            <circle cx="9" cy="7" r="4"/>
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+            <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+          </svg>
+        </div>
+        <div class="drawer-item-text">
+          <span class="drawer-item-title">المستخدمون النشطون والأجهزة</span>
+          <span class="drawer-item-sub">الإحصائيات الحية، طرازات الهواتف، وسجل الأيام</span>
+        </div>
+      </button>
+
+      <button class="drawer-item" data-sec="ads" onclick="selectSection('ads', this)">
+        <div class="drawer-item-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="5" width="20" height="14" rx="2"/>
+            <path d="m10 9 5 3-5 3V9Z"/>
+          </svg>
+        </div>
+        <div class="drawer-item-text">
+          <span class="drawer-item-title">التحكم بنظام الإعلانات</span>
+          <span class="drawer-item-sub">التبديل الفوري بين التجريبية والربحية الرسمية</span>
+        </div>
+      </button>
+
+      <button class="drawer-item" data-sec="revenue" onclick="selectSection('revenue', this)">
+        <div class="drawer-item-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="12" y1="1" x2="12" y2="23"/>
+            <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+          </svg>
+        </div>
+        <div class="drawer-item-text">
+          <span class="drawer-item-title">الأرباح والاشتراكات</span>
+          <span class="drawer-item-sub">عوائد الإعلانات بالدولار والدينار والمشتركون</span>
+        </div>
+      </button>
+
+      <button class="drawer-item" data-sec="broadcast" onclick="selectSection('broadcast', this)">
+        <div class="drawer-item-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m3 11 18-5v12L3 14v-3z"/>
+            <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>
+          </svg>
+        </div>
+        <div class="drawer-item-text">
+          <span class="drawer-item-title">إرسال الرسائل للمستخدمين</span>
+          <span class="drawer-item-sub">نشر وتعديل وحذف الرسائل الفورية للجميع</span>
+        </div>
+      </button>
+
+      <button class="drawer-item" data-sec="logs" onclick="selectSection('logs', this)">
+        <div class="drawer-item-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+          </svg>
+        </div>
+        <div class="drawer-item-text">
+          <span class="drawer-item-title">سجل النشاط المباشر</span>
+          <span class="drawer-item-sub">عمليات فتح التطبيق ومشاهدة الإعلانات لحظياً</span>
+        </div>
+      </button>
+
+      <button class="drawer-item" data-sec="security" onclick="selectSection('security', this)">
+        <div class="drawer-item-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          </svg>
+        </div>
+        <div class="drawer-item-text">
+          <span class="drawer-item-title">إعدادات الحساب والأمان</span>
+          <span class="drawer-item-sub">تحديث البريد الإلكتروني وكلمة السر المحفوظة</span>
+        </div>
+      </button>
+
+      <div class="drawer-group-label">تطبيق الهاتف</div>
+
+      <button class="drawer-item" onclick="triggerInstallApp()">
+        <div class="drawer-item-ic">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+        </div>
+        <div class="drawer-item-text">
+          <span class="drawer-item-title">تثبيت لوحة التحكم على الهاتف</span>
+          <span class="drawer-item-sub">تثبيت الموقع كتطبيق مستقل على الشاشة الرئيسية</span>
+        </div>
+      </button>
+    </div>
+
+    <div class="drawer-footer">
+      <span class="drawer-admin-email" id="drawerAdminEmail">admin@qurantune.app</span>
+      <button class="btn-danger" onclick="logoutAdmin()">تسجيل الخروج</button>
+    </div>
+  </aside>
+
+  <!-- ============ SITE HEADER ============ -->
+  <header class="site-header">
+    <div class="container header-in">
+      <!-- Right side: Menu Button + Brand -->
+      <div class="header-right-group">
+        <button class="right-menu-btn" onclick="openControlDrawer()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <line x1="3" y1="6" x2="21" y2="6"/>
+            <line x1="3" y1="12" x2="21" y2="12"/>
+            <line x1="3" y1="18" x2="21" y2="18"/>
+          </svg>
+          <span>قائمة التحكم</span>
+        </button>
+
+        <a href="#" class="brand" onclick="openControlDrawer(); return false;">
+          <svg viewBox="0 0 64 64" fill="none">
+            <rect x="14" y="14" width="36" height="36" stroke="#D9A94B" stroke-width="3.5"/>
+            <rect x="14" y="14" width="36" height="36" stroke="#D9A94B" stroke-width="3.5" transform="rotate(45 32 32)"/>
+            <path d="M27 24l14 8-14 8z" fill="#D9A94B"/>
+          </svg>
+          <span>مشغل القران <em>QuranTune</em></span>
+        </a>
+      </div>
+
+      <!-- Left side: Install App, Refresh & Theme Toggle -->
+      <div class="header-actions">
+        <button class="install-header-btn" onclick="triggerInstallApp()" title="تثبيت التطبيق على الهاتف">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span>تثبيت التطبيق</span>
+        </button>
+
+        <button class="icon-btn" onclick="refreshAllData(true)" title="تحديث البيانات الحقيقية الآن">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+            <path d="M16 16h5v5"/>
+          </svg>
+        </button>
+
+        <button class="icon-btn" onclick="toggleTheme()" title="تبديل المظهر الفاتح والداكن">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ============ MAIN CONTENT ============ -->
+  <main class="container">
+
+    <!-- 1. ACTIVE USERS, CONNECTED DEVICES & REAL KPI STATS SECTION (DEFAULT) -->
+    <section id="sec-users" class="section-view active">
+      <div class="page-header">
+        <div>
+          <h1>المستخدمون النشطون <span>والبيانات الحقيقية المباشرة</span></h1>
+          <p>متابعة حية لجميع الهواتف المتصلة، مرات الفتح، الإعلانات، والأرباح الفعلية المسجلة في قاعدة البيانات</p>
+        </div>
+      </div>
+
+      <!-- 8 Comprehensive Real KPI Cards -->
+      <div class="stats-grid">
+        <div class="stat-card highlight">
+          <div class="stat-top">
+            <span class="stat-label">المستخدمون النشطون الآن</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value teal" id="statOnlineNow">0</div>
+          <div class="stat-meta" id="statRegisteredDevicesMeta">إجمالي الأجهزة المسجلة: 0</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">المستخدمون النشطون (اليوم / الشهر)</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value" id="statActiveUsersDayMonth">0 / 0</div>
+          <div class="stat-meta">أجهزة حقيقية فتحت التطبيق</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">مرات فتح التطبيق (اليوم / الشهر)</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value" id="statAppOpens">0 / 0</div>
+          <div class="stat-meta" id="statTotalOpens">إجمالي مرات الفتح التراكمي: 0</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">مشاهدات الإعلانات (اليوم / الشهر)</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="5" width="20" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value" id="statAdWatches">0 / 0</div>
+          <div class="stat-meta" id="statTotalAdsMeta">إجمالي الإعلانات الكلي: 0</div>
+        </div>
+
+        <div class="stat-card highlight">
+          <div class="stat-top">
+            <span class="stat-label">الأرباح المقدرة (الشهر الحالي)</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value gold" id="statMonthlyEarnings">$0.00</div>
+          <div class="stat-meta" id="statMonthlyEarningsJod">ما يعادل 0.00 د.أ</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">المشتركون في باقة إزالة الإعلانات</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value gold" id="statVipCount">0</div>
+          <div class="stat-meta" id="statVipRevenueMeta">قيمة الاشتراك: 2.50 د.أ شهرياً</div>
+        </div>
+
+        <div class="stat-card" style="cursor:pointer;" onclick="selectSectionById('ads')">
+          <div class="stat-top">
+            <span class="stat-label">وضع الإعلانات الفعال حالياً</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value" style="font-size:1.15rem;" id="statOverviewAdMode">إعلانات ربحية رسمية</div>
+          <div class="stat-meta" id="statOverviewAdUpdated">اضغط لتغيير وضع الإعلانات</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">الأجهزة المرتبطة بالمزامنة</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value" id="statLinkedDevices">0</div>
+          <div class="stat-meta" id="statExtraCardsMeta">بطاقات إضافية مفتوحة بالإعلانات: 0</div>
+        </div>
+      </div>
+
+      <!-- Connected Phones & Registered Devices Table -->
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>
+            </svg>
+            <span>الأجهزة المسجلة والمتصلة بالتطبيق</span>
+          </div>
+          <span class="status-tag online" id="usersTotalDevicesBadge">0 جهاز مسجل</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>الحالة</th>
+                <th>معرف الجهاز</th>
+                <th>الشركة والطراز</th>
+                <th>نظام التشغيل</th>
+                <th>الدولة / اللغة</th>
+                <th>إصدار التطبيق</th>
+                <th>مرات الفتح</th>
+                <th>الإعلانات المشاهدة</th>
+                <th>مدة الجلسة</th>
+                <th>وضع الإعلانات</th>
+                <th>الاشتراك</th>
+                <th>آخر اتصال</th>
+              </tr>
+            </thead>
+            <tbody id="devicesTableBody">
+              <tr>
+                <td colspan="12" style="text-align:center; color:var(--ink-dim); padding:28px;">جاري جلب بيانات الأجهزة الحقيقية...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Daily Historical Breakdown Table -->
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+            </svg>
+            <span>سجل الإحصائيات اليومية الحقيقية</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>التاريخ</th>
+                <th>المستخدمون النشطون</th>
+                <th>مرات فتح التطبيق</th>
+                <th>إجمالي الإعلانات</th>
+                <th>إعلانات المكافأة</th>
+                <th>إعلانات الفتح</th>
+                <th>العائد المقدر ($)</th>
+                <th>العائد المقدر (د.أ)</th>
+              </tr>
+            </thead>
+            <tbody id="dailyHistoryTableBody">
+              <tr>
+                <td colspan="8" style="text-align:center; color:var(--ink-dim); padding:24px;">جاري تحميل السجل اليومي...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. ADS CONTROL SECTION -->
+    <section id="sec-ads" class="section-view">
+      <div class="page-header">
+        <div>
+          <h1>نظام الإعلانات <span>الربحية الرسمية (Appodeal)</span></h1>
+          <p>الإعلانات مقفلة نهائياً على الوضع الربحي الرسمي — تم إغلاق الإعلانات التجريبية بالكامل</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="5" width="20" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/>
+            </svg>
+            <span>حالة الإعلانات الربحية المعتمدة</span>
+          </div>
+          <span class="status-tag gold" id="adModeCurrentTag">مقفل نهائياً: الإعلانات الربحية الرسمية</span>
+        </div>
+
+        <div class="ad-mode-grid" style="grid-template-columns: 1fr;">
+          <!-- Locked Option: Production Ads Only -->
+          <div id="cardProdAds" class="ad-option-card selected" onclick="setGlobalAdMode('production')">
+            <div>
+              <div class="ad-option-head">
+                <h3 class="ad-option-title">الإعلانات الربحية الرسمية (Appodeal) — مقفلة نهائياً</h3>
+                <span class="ad-option-badge" id="badgeProdAds">مفعل ومقفل لجميع المستخدمين</span>
+              </div>
+              <p class="ad-option-desc">
+                يظهر عند جميع المستخدمين إعلانات ربحية حقيقية من منصة <strong>Appodeal</strong> بالمفتاح الرسمي المدمج نهائياً داخل التطبيق، وتم إغلاق خيار الإعلانات التجريبية بالكامل لضمان ثبات الأرباح.
+              </p>
+            </div>
+            <div class="ad-keys-box">
+              Appodeal App Key: ec3792bfdb150c379eeda74cf68f4ed080807f91b7094c18<br>
+              الوضع: ربحي دائم (Production Only)
+            </div>
+          </div>
+        </div>
+
+        <div style="margin-top: 20px; display: flex; flex-wrap: wrap; gap: 12px;">
+          <button type="button" class="btn-gold" style="width: auto; min-width: 260px;" onclick="setGlobalAdMode('production')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <rect x="2" y="5" width="20" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/>
+            </svg>
+            <span id="triggerNowBtnText">تشغيل ومعاينة الإعلان الربحي الرسمي الآن على الهواتف</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. REVENUE & SUBSCRIPTIONS SECTION -->
+    <section id="sec-revenue" class="section-view">
+      <div class="page-header">
+        <div>
+          <h1>الأرباح <span>والاشتراكات الشهرية (VIP)</span></h1>
+          <p>متابعة دقيقة لعوائد الإعلانات واشتراكات إزالة الإعلانات (2.50 د.أ شهرياً)</p>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card highlight">
+          <div class="stat-top">
+            <span class="stat-label">أرباح الإعلانات اليوم</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value gold" id="revDailyUsd">$0.00</div>
+          <div class="stat-meta" id="revDailyJod">0.00 دينار أردني</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">أرباح الإعلانات هذا الشهر</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value teal" id="revMonthlyUsd">$0.00</div>
+          <div class="stat-meta" id="revMonthlyJod">0.00 دينار أردني</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">إعلانات فتح التطبيق (الشهر)</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value" id="revAppOpenCount">0</div>
+          <div class="stat-meta">الوحدة: ca-app-pub-.../4408752863</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">إعلانات المكافأة المكتملة (الشهر)</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value" id="revRewardedCount">0</div>
+          <div class="stat-meta">الوحدة: ca-app-pub-.../4709417029</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">عوائد اشتراكات VIP الشهرية</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value gold" id="revSubJod">0.00 د.أ</div>
+          <div class="stat-meta" id="revSubCountMeta">عدد المشتركين الفعليين: 0 مشترك (2.50 د.أ)</div>
+        </div>
+
+        <div class="stat-card">
+          <div class="stat-top">
+            <span class="stat-label">إجمالي الأرباح الكلية التراكمية</span>
+            <div class="stat-ic">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/>
+              </svg>
+            </div>
+          </div>
+          <div class="stat-value teal" id="revTotalUsd">$0.00</div>
+          <div class="stat-meta" id="revTotalJod">0.00 دينار أردني (شامل الإعلانات والاشتراكات)</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. BROADCAST MESSAGES SECTION -->
+    <section id="sec-broadcast" class="section-view">
+      <div class="page-header">
+        <div>
+          <h1>إرسال الرسائل <span>والتعميمات لجميع المستخدمين</span></h1>
+          <p>تصل الرسالة فوراً لجميع أجهزة المستخدمين وتظهر كنافذة تنبيه داخل التطبيق</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>
+            <span id="broadcastFormTitle">كتابة وإرسال رسالة عامة جديدة</span>
+          </div>
+        </div>
+
+        <div class="template-chips">
+          <button type="button" class="template-chip" onclick="fillTemplate('تحديث جديد متوفر الآن لتطبيق مشغل القران الكريم مع تحسينات في سرعة التشغيل والمزامنة.')">قالب: إشعار تحديث جديد</button>
+          <button type="button" class="template-chip" onclick="fillTemplate('يمكنكم الآن الترقية وإزالة الإعلانات بالكامل مقابل 2.50 د.أ شهرياً من أيقونة النجمة أعلى التطبيق.')">قالب: ميزة إزالة الإعلانات</button>
+          <button type="button" class="template-chip" onclick="fillTemplate('تقبل الله طاعاتكم، شكراً لاستخدامكم تطبيق مشغل القران الكريم.')">قالب: رسالة ترحيبية</button>
+        </div>
+
+        <textarea id="broadcastInput" class="broadcast-textarea" placeholder="اكتب نص الرسالة أو الإعلان الإداري الذي ترغب بإظهاره لجميع مستخدمي التطبيق..."></textarea>
+
+        <div style="display:flex; gap:12px; flex-wrap:wrap;">
+          <button class="btn-gold" style="width:auto; min-width:240px;" onclick="sendBroadcastMessage()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>
+            <span id="broadcastSubmitText">إرسال وتعميم لجميع المستخدمين الآن</span>
+          </button>
+
+          <button id="cancelEditBtn" class="btn-outline" style="display:none;" onclick="cancelBroadcastEdit()">
+            <span>إلغاء التعديل</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+            <span>سجل الرسائل المرسلة والتعميمات النشطة</span>
+          </div>
+        </div>
+
+        <div id="announcementsListContainer">
+          <p style="color:var(--ink-dim); text-align:center; padding:20px;">جاري تحميل سجل الرسائل...</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. LIVE ACTIVITY LOGS SECTION -->
+    <section id="sec-logs" class="section-view">
+      <div class="page-header">
+        <div>
+          <h1>سجل النشاط <span>والأحداث المباشر</span></h1>
+          <p>متابعة حية لكل عملية فتح تطبيق أو مشاهدة إعلان أو إجراء إداري يتم تسجيله في قاعدة البيانات</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            </svg>
+            <span>أحدث العمليات المسجلة</span>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>الوقت والتاريخ</th>
+                <th>نوع الحدث</th>
+                <th>التفاصيل</th>
+                <th>الجهاز</th>
+                <th>وضع الإعلانات</th>
+              </tr>
+            </thead>
+            <tbody id="activityLogsTableBody">
+              <tr>
+                <td colspan="5" style="text-align:center; color:var(--ink-dim); padding:24px;">جاري تحميل سجل النشاط...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. ACCOUNT & SECURITY SECTION -->
+    <section id="sec-security" class="section-view">
+      <div class="page-header">
+        <div>
+          <h1>إعدادات الحساب <span>وتأمين لوحة التحكم</span></h1>
+          <p>تحديث البريد الإلكتروني وكلمة المرور المحفوظة للدخول إلى الموقع</p>
+        </div>
+      </div>
+
+      <div class="panel" style="max-width:560px;">
+        <div class="panel-head">
+          <div class="panel-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="11" width="18" height="11" rx="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
+            <span>بيانات الدخول المحفوظة</span>
+          </div>
+        </div>
+
+        <form onsubmit="updateAdminCredentials(event)">
+          <div class="form-group">
+            <label class="form-label" for="secEmail">البريد الإلكتروني للإدارة</label>
+            <div class="input-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="4" width="20" height="16" rx="3"/>
+                <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+              </svg>
+              <input type="email" id="secEmail" class="form-input" required>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="secPassword">كلمة المرور الجديدة</label>
+            <div class="input-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="11" width="18" height="11" rx="2"/>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+              <input type="password" id="secPassword" class="form-input" placeholder="أدخل كلمة المرور الجديدة" required minlength="4">
+            </div>
+          </div>
+
+          <button type="submit" class="btn-gold">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+              <polyline points="17 21 17 13 7 13 7 21"/>
+            </svg>
+            <span>حفظ وتحديث بيانات الدخول</span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ============ MOBILE PHONE BOTTOM NAVIGATION BAR ============ -->
+  <nav class="mobile-bottom-nav" aria-label="التنقل السريع للهاتف">
+    <button class="mobile-nav-btn active" data-sec="users" onclick="selectSectionById('users')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
+      </svg>
+      <span>الأجهزة</span>
+    </button>
+
+    <button class="mobile-nav-btn" data-sec="ads" onclick="selectSectionById('ads')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <rect x="2" y="5" width="20" height="14" rx="2"/><path d="m10 9 5 3-5 3V9Z"/>
+      </svg>
+      <span>الإعلانات</span>
+    </button>
+
+    <button class="mobile-nav-btn" data-sec="revenue" onclick="selectSectionById('revenue')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+      </svg>
+      <span>الأرباح</span>
+    </button>
+
+    <button class="mobile-nav-btn" data-sec="broadcast" onclick="selectSectionById('broadcast')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+      </svg>
+      <span>الرسائل</span>
+    </button>
+
+    <button class="mobile-nav-btn" data-sec="logs" onclick="selectSectionById('logs')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+      </svg>
+      <span>السجل</span>
+    </button>
+  </nav>
+
+  <!-- ============ INSTALL APP GUIDE MODAL ============ -->
+  <div id="installModalBackdrop" class="install-modal-backdrop" onclick="closeInstallModal()">
+    <div class="install-modal" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 style="font-family:var(--font-display); font-size:1.35rem; color:var(--gold);">تثبيت تطبيق لوحة التحكم على الهاتف</h3>
+        <button class="icon-btn" onclick="closeInstallModal()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <p style="font-size:0.9rem; color:var(--ink-dim); margin-bottom:16px; line-height:1.7;">
+        لتثبيت لوحة التحكم كتطبيق مستقل على شاشة هاتفك الرئيسية:
+      </p>
+      <div style="background:var(--bg-soft); border:1px solid var(--line); border-radius:14px; padding:14px; font-size:0.86rem; color:var(--ink); margin-bottom:18px; line-height:1.8;">
+        1. اضغط على قائمة المتصفح العلوية (النقاط الثلاث في Chrome أو زر المشاركة في Safari).<br>
+        2. اختر <strong>تثبيت التطبيق (Install App)</strong> أو <strong>الإضافة إلى الشاشة الرئيسية (Add to Home Screen)</strong>.<br>
+        3. سيظهر التطبيق فوراً بأيقونته الذهبية على هاتفك بملء الشاشة.
+      </div>
+      <button class="btn-gold" onclick="closeInstallModal()">تم، فهمت الخطوات</button>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toastBox" class="toast-box">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+      <polyline points="22 4 12 14.01 9 11.01"/>
+    </svg>
+    <span id="toastText">تم الحفظ بنجاح</span>
+  </div>
+
+  <script>
+    // ============ CONFIGURATION ============
+    const RTDB_BASE = "https://quran-player-e25b0-default-rtdb.firebaseio.com/app_announcement";
+    const MQTT_WS_URL = "wss://broker.hivemq.com:8884/mqtt";
+    const TOPIC_ANNOUNCEMENT = "quran_player_announcement_broadcast_v1";
+    const TOPIC_AD_MODE = "quran_player_ad_mode_v1";
+
+    const ADMOB_KEYS = {
+      appodealAppKey: "ec3792bfdb150c379eeda74cf68f4ed080807f91b7094c18",
+      appId: "ca-app-pub-1864551554241893~9407209937",
+      appOpenId: "ca-app-pub-1864551554241893/4408752863",
+      rewardedId: "ca-app-pub-1864551554241893/4709417029"
+    };
+
+    const STORAGE_AUTH_KEY = "qurantune_admin_credentials_v2";
+    const STORAGE_SESSION_KEY = "qurantune_admin_session_active_v2";
+
+    let mqttClient = null;
+    let currentAdMode = "production";
+    let editingAnnouncementId = null;
+    let savedAdminCreds = null;
+    let forceSetupNewAccount = false;
+    let deferredInstallPrompt = null;
+
+    // ============ PWA SERVICE WORKER & INSTALL PROMPT ============
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+    });
+
+    async function triggerInstallApp() {
+      closeControlDrawer();
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        if (outcome === "accepted") {
+          showToast("جاري تثبيت التطبيق على جهازك");
+        }
+        deferredInstallPrompt = null;
+      } else {
+        document.getElementById("installModalBackdrop").classList.add("open");
+      }
+    }
+
+    function closeInstallModal() {
+      document.getElementById("installModalBackdrop").classList.remove("open");
+    }
+
+    // ============ RIGHT DRAWER & MOBILE NAVIGATION ============
+    function openControlDrawer() {
+      document.getElementById("drawerBackdrop").classList.add("open");
+      document.getElementById("rightDrawer").classList.add("open");
+    }
+
+    function closeControlDrawer() {
+      document.getElementById("drawerBackdrop").classList.remove("open");
+      document.getElementById("rightDrawer").classList.remove("open");
+    }
+
+    function selectSection(secId, btnEl) {
+      document.querySelectorAll(".section-view").forEach(s => s.classList.remove("active"));
+      const target = document.getElementById("sec-" + secId);
+      if (target) target.classList.add("active");
+
+      document.querySelectorAll(".drawer-item").forEach(b => {
+        b.classList.toggle("active", b.getAttribute("data-sec") === secId);
+      });
+      if (btnEl) btnEl.classList.add("active");
+
+      document.querySelectorAll(".mobile-nav-btn").forEach(b => {
+        b.classList.toggle("active", b.getAttribute("data-sec") === secId);
+      });
+
+      closeControlDrawer();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function selectSectionById(secId) {
+      const matchedBtn = document.querySelector(`.drawer-item[data-sec="${secId}"]`);
+      selectSection(secId, matchedBtn);
+    }
+
+    // ============ CRYPTO SHA-256 HELPER ============
+    async function sha256(text) {
+      const msgBuffer = new TextEncoder().encode(text);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", msgBuffer);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    // ============ TOAST HELPER ============
+    let toastTimer = null;
+    function showToast(msg) {
+      const box = document.getElementById("toastBox");
+      document.getElementById("toastText").textContent = msg;
+      box.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => box.classList.remove("show"), 3600);
+    }
+
+    // ============ THEME SWITCHER ============
+    function toggleTheme() {
+      const html = document.documentElement;
+      const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      html.setAttribute("data-theme", next);
+      localStorage.setItem("qurantune_theme", next);
+    }
+
+    (function initTheme() {
+      const saved = localStorage.getItem("qurantune_theme");
+      if (saved) document.documentElement.setAttribute("data-theme", saved);
+    })();
+
+    // ============ AUTHENTICATION SYSTEM ============
+    function enableFreshSetupMode() {
+      // If credentials already exist, prevent unauthorized reset before authentication
+      if (savedAdminCreds && savedAdminCreds.email && savedAdminCreds.passwordHash) {
+        const errBox = document.getElementById("authError");
+        errBox.textContent = "تم حفظ وتأمين كلمة المرور مسبقاً. لا يمكن تغيير كلمة المرور من شاشة الدخول. يرجى تسجيل الدخول أولاً ثم التغيير بأمان من داخل لوحة التحكم.";
+        errBox.classList.add("visible");
+        return;
+      }
+      forceSetupNewAccount = true;
+      document.getElementById("authError").classList.remove("visible");
+      document.getElementById("authEmail").value = "";
+      document.getElementById("authPassword").value = "";
+      document.getElementById("authSubtitle").textContent = "أدخل بريدك الإلكتروني وكلمة المرور ليتم حفظهما وتعيينهما كحساب رسمي للوحة التحكم";
+      document.getElementById("authBadgeText").textContent = "حفظ حساب مدير جديد";
+      document.getElementById("authSubmitText").textContent = "حفظ الحساب والدخول للوحة التحكم";
+      document.getElementById("resetAuthModeLink").style.display = "none";
+      document.getElementById("authEmail").focus();
+    }
+
+    async function initAuth() {
+      forceSetupNewAccount = false;
+      const localRaw = localStorage.getItem(STORAGE_AUTH_KEY);
+      if (localRaw) {
+        try { savedAdminCreds = JSON.parse(localRaw); } catch (_) {}
+      }
+
+      try {
+        const res = await fetch(`${RTDB_BASE}/admin_auth.json?t=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) {
+          const cloudAuth = await res.json();
+          if (cloudAuth && cloudAuth.email && cloudAuth.passwordHash) {
+            savedAdminCreds = cloudAuth;
+            localStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify(cloudAuth));
+          }
+        }
+      } catch (_) {}
+
+      const sessionActive = sessionStorage.getItem(STORAGE_SESSION_KEY) === "true" ||
+                            localStorage.getItem(STORAGE_SESSION_KEY) === "true";
+
+      if (savedAdminCreds && sessionActive) {
+        unlockDashboard(savedAdminCreds.email);
+        return;
+      }
+
+      if (!savedAdminCreds) {
+        enableFreshSetupMode();
+      } else {
+        document.getElementById("authSubtitle").textContent = "أدخل البريد الإلكتروني وكلمة المرور المعتمدين للوصول إلى لوحة التحكم";
+        document.getElementById("authBadgeText").textContent = "تسجيل الدخول الإداري";
+        document.getElementById("authSubmitText").textContent = "تسجيل الدخول";
+        document.getElementById("authEmail").value = savedAdminCreds.email || "";
+        document.getElementById("resetAuthModeLink").style.display = "none";
+      }
+    }
+
+    async function handleAuthSubmit(e) {
+      e.preventDefault();
+      const email = document.getElementById("authEmail").value.trim().toLowerCase();
+      const pass = document.getElementById("authPassword").value;
+      const errBox = document.getElementById("authError");
+      errBox.classList.remove("visible");
+
+      const passHash = await sha256(pass);
+
+      // Only allow new account creation if no account exists yet
+      if (!savedAdminCreds) {
+        const newCreds = {
+          email: email,
+          passwordHash: passHash,
+          updatedAt: Date.now()
+        };
+        savedAdminCreds = newCreds;
+        forceSetupNewAccount = false;
+        localStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify(newCreds));
+        localStorage.setItem(STORAGE_SESSION_KEY, "true");
+        sessionStorage.setItem(STORAGE_SESSION_KEY, "true");
+
+        try {
+          await fetch(`${RTDB_BASE}/admin_auth.json`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(newCreds)
+          });
+        } catch (_) {}
+
+        showToast("تم حفظ البريد الإلكتروني وكلمة المرور بنجاح");
+        unlockDashboard(email);
+      } else {
+        if (email === savedAdminCreds.email.toLowerCase() && passHash === savedAdminCreds.passwordHash) {
+          localStorage.setItem(STORAGE_SESSION_KEY, "true");
+          sessionStorage.setItem(STORAGE_SESSION_KEY, "true");
+          showToast("تم تسجيل الدخول بنجاح");
+          unlockDashboard(email);
+        } else {
+          errBox.textContent = "البريد الإلكتروني أو كلمة المرور غير صحيحة. يرجى إدخال البيانات المعتمدة.";
+          errBox.classList.add("visible");
+        }
+      }
+    }
+
+    function unlockDashboard(email) {
+      document.getElementById("authOverlay").classList.add("hidden");
+      document.getElementById("secEmail").value = email || "";
+      document.getElementById("drawerAdminEmail").textContent = email || "المدير العام";
+      connectMqtt();
+      refreshAllData();
+    }
+
+    function logoutAdmin() {
+      closeControlDrawer();
+      localStorage.removeItem(STORAGE_SESSION_KEY);
+      sessionStorage.removeItem(STORAGE_SESSION_KEY);
+      document.getElementById("authPassword").value = "";
+      document.getElementById("authOverlay").classList.remove("hidden");
+      initAuth();
+    }
+
+    async function updateAdminCredentials(e) {
+      e.preventDefault();
+      const email = document.getElementById("secEmail").value.trim().toLowerCase();
+      const pass = document.getElementById("secPassword").value;
+      const passHash = await sha256(pass);
+
+      const newCreds = {
+        email: email,
+        passwordHash: passHash,
+        updatedAt: Date.now()
+      };
+      savedAdminCreds = newCreds;
+      localStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify(newCreds));
+      document.getElementById("drawerAdminEmail").textContent = email;
+
+      try {
+        await fetch(`${RTDB_BASE}/admin_auth.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(newCreds)
+        });
+      } catch (_) {}
+
+      document.getElementById("secPassword").value = "";
+      showToast("تم حفظ وتحديث بيانات الدخول الجديدة بنجاح");
+    }
+
+    // ============ MQTT WEBSOCKET REAL-TIME CONNECTION ============
+    function connectMqtt() {
+      if (mqttClient || typeof mqtt === "undefined") return;
+      try {
+        const clientId = "qurantune_web_admin_" + Math.random().toString(16).slice(2, 10);
+        mqttClient = mqtt.connect(MQTT_WS_URL, {
+          clientId: clientId,
+          clean: true,
+          connectTimeout: 5000,
+          reconnectPeriod: 4000
+        });
+
+        mqttClient.on("connect", () => {
+          mqttClient.subscribe([TOPIC_ANNOUNCEMENT, TOPIC_AD_MODE]);
+        });
+
+        mqttClient.on("message", (topic, message) => {
+          try {
+            const data = JSON.parse(message.toString());
+            if (topic === TOPIC_AD_MODE && data.mode) {
+              updateAdModeUI(data.mode, data.updatedAt);
+            }
+          } catch (_) {}
+        });
+      } catch (err) {
+        console.warn("MQTT WS warning:", err);
+      }
+    }
+
+    // ============ GLOBAL AD MODE CONTROL (LOCKED TO PRODUCTION) ============
+    function updateAdModeUI(mode, updatedAt) {
+      currentAdMode = "production";
+      const cardProd = document.getElementById("cardProdAds");
+      const badgeProd = document.getElementById("badgeProdAds");
+      const tag = document.getElementById("adModeCurrentTag");
+      const overviewMode = document.getElementById("statOverviewAdMode");
+      const overviewUpdated = document.getElementById("statOverviewAdUpdated");
+      const triggerBtn = document.getElementById("triggerNowBtnText");
+
+      if (cardProd) cardProd.classList.add("selected");
+      if (badgeProd) badgeProd.textContent = "مفعل ومقفل لجميع المستخدمين";
+      if (tag) tag.textContent = "مقفل نهائياً: الإعلانات الربحية الرسمية";
+      if (overviewMode) {
+        overviewMode.textContent = "إعلانات ربحية رسمية";
+        overviewMode.className = "stat-value gold";
+      }
+      if (triggerBtn) triggerBtn.textContent = "تشغيل ومعاينة الإعلان الربحي الرسمي الآن على الهواتف";
+
+      if (updatedAt && overviewUpdated) {
+        overviewUpdated.textContent = "آخر تفعيل: " + new Date(Number(updatedAt)).toLocaleTimeString("ar-JO");
+      }
+    }
+
+    async function setGlobalAdMode(mode) {
+      const now = Date.now();
+      updateAdModeUI("production", now);
+      const payload = {
+        mode: "production",
+        appodealAppKey: ADMOB_KEYS.appodealAppKey,
+        appId: ADMOB_KEYS.appId,
+        appOpenId: ADMOB_KEYS.appOpenId,
+        rewardedId: ADMOB_KEYS.rewardedId,
+        updatedAt: now
+      };
+
+      try {
+        const paths = [
+          `${RTDB_BASE}/ad_config.json?t=${now}`
+        ];
+        await Promise.all(paths.map(p => fetch(p, {
+          method: "PUT",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        }).catch(() => null)));
+
+        await logAdminEvent(
+          "ad_mode_change",
+          "تأكيد وتفعيل الإعلانات الربحية الرسمية (Appodeal) لدى جميع المستخدمين"
+        );
+      } catch (_) {}
+
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish(TOPIC_AD_MODE, JSON.stringify(payload), { qos: 1, retain: true });
+      }
+
+      showToast("تم إرسال أمر تشغيل الإعلان الربحي الرسمي فوراً لجميع الهواتف");
+      refreshAllData();
+    }
+
+    async function logAdminEvent(type, description) {
+      const now = Date.now();
+      const evtId = "evt_" + now + "_" + Math.floor(Math.random() * 900 + 100);
+      const evt = {
+        id: evtId,
+        type: type,
+        description: description,
+        deviceId: "web_admin",
+        deviceModel: "لوحة التحكم",
+        adMode: currentAdMode,
+        timestamp: now
+      };
+      try {
+        await fetch(`${RTDB_BASE}/activity_logs/${evtId}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(evt)
+        });
+      } catch (_) {}
+    }
+
+    // ============ FETCH & RENDER REAL-TIME DATA ============
+    function getTodayKey() {
+      const d = new Date();
+      return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    }
+
+    function getMonthKey() {
+      const d = new Date();
+      return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+    }
+
+    async function refreshAllData(showNotification = false) {
+      try {
+        const res = await fetch(`${RTDB_BASE}.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) || {};
+
+        // 1. Ad Mode
+        if (data.ad_config && data.ad_config.mode) {
+          updateAdModeUI(data.ad_config.mode, data.ad_config.updatedAt);
+        }
+
+        // 2. Real Registered & Online Devices
+        const onlineUsersObj = data.online_users || {};
+        const devices = Object.values(onlineUsersObj)
+          .filter(d => d && d.deviceId)
+          .sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
+
+        const now = Date.now();
+        const onlineDevices = devices.filter(d => now - (d.lastSeen || 0) <= 180000);
+        const activeTodayDevices = devices.filter(d => now - (d.lastSeen || 0) <= 86400000);
+        const vipDevices = devices.filter(d => d.isSubscribed === true);
+        const linkedDevices = devices.filter(d => d.isLinkedDevice === true);
+        const totalExtraSlots = devices.reduce((acc, d) => acc + (Number(d.extraCardSlots) || 0), 0);
+        const sumDeviceOpens = devices.reduce((acc, d) => acc + (Number(d.deviceTotalOpens) || 1), 0);
+        const sumDeviceAds = devices.reduce((acc, d) => acc + (Number(d.deviceTotalAds) || 0), 0);
+
+        document.getElementById("statOnlineNow").textContent = onlineDevices.length.toLocaleString("en-US");
+        document.getElementById("statRegisteredDevicesMeta").textContent = `إجمالي الأجهزة المسجلة: ${devices.length.toLocaleString("en-US")}`;
+        document.getElementById("usersTotalDevicesBadge").textContent = `${devices.length} جهاز مسجل (${onlineDevices.length} متصل الآن)`;
+
+        document.getElementById("statVipCount").textContent = vipDevices.length.toLocaleString("en-US");
+        const vipRevenueJod = vipDevices.length * 2.50;
+        const vipRevenueUsd = vipRevenueJod / 0.71;
+        document.getElementById("statVipRevenueMeta").textContent = `إيراد الاشتراكات الشهري: ${vipRevenueJod.toFixed(2)} د.أ`;
+
+        document.getElementById("statLinkedDevices").textContent = linkedDevices.length.toLocaleString("en-US");
+        document.getElementById("statExtraCardsMeta").textContent = `بطاقات إضافية مفتوحة بالإعلانات: ${totalExtraSlots.toLocaleString("en-US")}`;
+
+        renderDevicesTable(devices, now);
+
+        // 3. Stats & Revenue (Daily, Monthly, Total)
+        const todayKey = getTodayKey();
+        const monthKey = getMonthKey();
+        const dailyAll = (data.stats && data.stats.daily) || {};
+        const daily = dailyAll[todayKey] || {};
+        const monthly = (data.stats && data.stats.monthly && data.stats.monthly[monthKey]) || {};
+        const total = (data.stats && data.stats.total) || {};
+
+        const dailyActiveUsersCount = Math.max(daily.activeUsers || 0, activeTodayDevices.length);
+        const monthlyActiveUsersCount = Math.max(monthly.activeUsers || 0, devices.length, dailyActiveUsersCount);
+
+        const dailyOpens = Math.max(daily.appOpens || 0, activeTodayDevices.length);
+        const monthlyOpens = Math.max(monthly.appOpens || 0, dailyOpens, sumDeviceOpens);
+        const totalOpens = Math.max(total.totalAppOpens || 0, monthlyOpens, sumDeviceOpens);
+
+        const dailyAds = daily.adWatches || 0;
+        const monthlyAds = Math.max(monthly.adWatches || 0, dailyAds, sumDeviceAds);
+        const totalAds = Math.max(total.totalAdWatches || 0, monthlyAds, sumDeviceAds);
+
+        const monthlyAppOpenAds = monthly.appOpenAds || 0;
+        const monthlyRewardedAds = monthly.rewardedAds || monthlyAds;
+
+        const dailyEarningsUsd = daily.estimatedEarningsUsd !== undefined
+          ? Number(daily.estimatedEarningsUsd)
+          : (dailyAds * 0.018);
+
+        const monthlyAdEarningsUsd = monthly.estimatedEarningsUsd !== undefined
+          ? Math.max(Number(monthly.estimatedEarningsUsd), dailyEarningsUsd)
+          : Math.max(dailyEarningsUsd, monthlyAds * 0.018);
+
+        const totalEarningsUsd = Math.max(
+          Number(total.estimatedTotalEarningsUsd || 0),
+          monthlyAdEarningsUsd
+        ) + vipRevenueUsd;
+
+        document.getElementById("statActiveUsersDayMonth").textContent = `${dailyActiveUsersCount.toLocaleString("en-US")} / ${monthlyActiveUsersCount.toLocaleString("en-US")}`;
+        document.getElementById("statAppOpens").textContent = `${dailyOpens.toLocaleString("en-US")} / ${monthlyOpens.toLocaleString("en-US")}`;
+        document.getElementById("statTotalOpens").textContent = `إجمالي مرات الفتح التراكمي: ${totalOpens.toLocaleString("en-US")}`;
+
+        document.getElementById("statAdWatches").textContent = `${dailyAds.toLocaleString("en-US")} / ${monthlyAds.toLocaleString("en-US")}`;
+        document.getElementById("statTotalAdsMeta").textContent = `إجمالي الإعلانات الكلي: ${totalAds.toLocaleString("en-US")}`;
+
+        document.getElementById("statMonthlyEarnings").textContent = `$${(monthlyAdEarningsUsd + vipRevenueUsd).toFixed(2)}`;
+        document.getElementById("statMonthlyEarningsJod").textContent = `ما يعادل ${((monthlyAdEarningsUsd * 0.71) + vipRevenueJod).toFixed(2)} د.أ`;
+
+        document.getElementById("revDailyUsd").textContent = `$${dailyEarningsUsd.toFixed(3)}`;
+        document.getElementById("revDailyJod").textContent = `${(dailyEarningsUsd * 0.71).toFixed(3)} دينار أردني`;
+        document.getElementById("revMonthlyUsd").textContent = `$${monthlyAdEarningsUsd.toFixed(3)}`;
+        document.getElementById("revMonthlyJod").textContent = `${(monthlyAdEarningsUsd * 0.71).toFixed(3)} دينار أردني`;
+        document.getElementById("revAppOpenCount").textContent = monthlyAppOpenAds.toLocaleString("en-US");
+        document.getElementById("revRewardedCount").textContent = monthlyRewardedAds.toLocaleString("en-US");
+        document.getElementById("revSubJod").textContent = `${vipRevenueJod.toFixed(2)} د.أ`;
+        document.getElementById("revSubCountMeta").textContent = `عدد المشتركين الفعليين: ${vipDevices.length} مشترك (2.50 د.أ شهرياً)`;
+        document.getElementById("revTotalUsd").textContent = `$${totalEarningsUsd.toFixed(3)}`;
+        document.getElementById("revTotalJod").textContent = `${(totalEarningsUsd * 0.71).toFixed(3)} دينار أردني (شامل الإعلانات والاشتراكات)`;
+
+        renderDailyHistoryTable(dailyAll);
+
+        // 4. Announcements History
+        const historyObj = data.announcements_history || {};
+        const announcements = Object.values(historyObj).filter(a => a && a.text);
+        if (data.id && data.text && !historyObj[data.id]) {
+          announcements.push({ id: String(data.id), text: data.text, timestamp: data.timestamp || Date.now() });
+        }
+        announcements.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        renderAnnouncementsList(announcements);
+
+        // 5. Real Activity Logs
+        const logsObj = data.activity_logs || {};
+        const logsList = Object.values(logsObj)
+          .filter(l => l && l.description)
+          .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        renderActivityLogs(logsList, devices, announcements);
+
+        if (showNotification) {
+          showToast("تم جلب وتحديث كافة البيانات الحقيقية من القاعدة");
+        }
+      } catch (err) {
+        console.warn("Refresh error:", err);
+      }
+    }
+
+    function renderDailyHistoryTable(dailyAll) {
+      const tbody = document.getElementById("dailyHistoryTableBody");
+      const dates = Object.keys(dailyAll || {}).sort().reverse();
+      if (dates.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--ink-dim); padding:24px;">لا توجد سجلات يومية بعد.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = dates.map(dateKey => {
+        const d = dailyAll[dateKey] || {};
+        const users = d.activeUsers || 1;
+        const opens = d.appOpens || 1;
+        const ads = d.adWatches || 0;
+        const rew = d.rewardedAds || 0;
+        const appOpen = d.appOpenAds || 0;
+        const usd = d.estimatedEarningsUsd !== undefined ? Number(d.estimatedEarningsUsd) : (ads * 0.018);
+        const jod = usd * 0.71;
+        return `
+          <tr>
+            <td><strong>${escapeHtml(dateKey)}</strong></td>
+            <td>${users.toLocaleString("en-US")}</td>
+            <td>${opens.toLocaleString("en-US")}</td>
+            <td>${ads.toLocaleString("en-US")}</td>
+            <td>${rew.toLocaleString("en-US")}</td>
+            <td>${appOpen.toLocaleString("en-US")}</td>
+            <td style="color:var(--gold); font-weight:700;">$${usd.toFixed(3)}</td>
+            <td style="color:var(--teal); font-weight:700;">${jod.toFixed(3)} د.أ</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function formatDuration(sec) {
+      const s = Number(sec) || 0;
+      if (s < 60) return `${s} ثانية`;
+      const mins = Math.floor(s / 60);
+      if (mins < 60) return `${mins} دقيقة`;
+      const hrs = (mins / 60).toFixed(1);
+      return `${hrs} ساعة`;
+    }
+
+    function renderDevicesTable(devices, now) {
+      const tbody = document.getElementById("devicesTableBody");
+      if (!devices || devices.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="12" style="text-align:center; color:var(--ink-dim); padding:28px;">لا توجد أجهزة مسجلة حتى الآن. بمجرد فتح التطبيق على أي هاتف سيظهر هنا فوراً.</td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = devices.map(d => {
+        const diffMs = now - (d.lastSeen || 0);
+        const isOnline = diffMs <= 180000;
+        const timeStr = d.lastSeen ? new Date(d.lastSeen).toLocaleString("ar-JO") : "-";
+        const modeText = d.adMode === "test" ? "إعلانات تجريبية" : "إعلانات ربحية";
+        const subText = d.isSubscribed ? "مشترك VIP" : "مجاني (بإعلانات)";
+        const countryLang = [d.country, d.language].filter(Boolean).join(" • ") || "العربية";
+        const totalOpens = d.deviceTotalOpens || 1;
+        const totalAds = d.deviceTotalAds || 0;
+        const sessionDur = formatDuration(d.sessionActiveSeconds || 0);
+
+        return `
+          <tr>
+            <td>
+              <span class="status-tag ${isOnline ? "online" : "offline"}">
+                ${isOnline ? "متصل الآن" : "غير متصل"}
+              </span>
+            </td>
+            <td><code>${escapeHtml(d.deviceId || "-")}</code></td>
+            <td><strong>${escapeHtml(d.deviceModel || "Android Device")}</strong></td>
+            <td>${escapeHtml(d.androidVersion || "Android")}</td>
+            <td>${escapeHtml(countryLang)}</td>
+            <td>v${escapeHtml(d.appVersion || "2.8.5")}</td>
+            <td><strong>${Number(totalOpens).toLocaleString("en-US")}</strong></td>
+            <td><strong>${Number(totalAds).toLocaleString("en-US")}</strong></td>
+            <td>${escapeHtml(sessionDur)}</td>
+            <td><span class="status-tag gold">${modeText}</span></td>
+            <td>${subText}</td>
+            <td style="direction:ltr; text-align:right;">${escapeHtml(timeStr)}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function renderActivityLogs(logsList, devices, announcements) {
+      const tbody = document.getElementById("activityLogsTableBody");
+      let combined = [...logsList];
+
+      devices.forEach(d => {
+        if (d.lastSeen) {
+          combined.push({
+            timestamp: d.lastSeen,
+            type: "device_active",
+            description: `اتصال وتحديث بيانات الجهاز (${d.deviceTotalOpens || 1} مرات فتح)`,
+            deviceModel: d.deviceModel || d.deviceId,
+            adMode: d.adMode || "production"
+          });
+        }
+      });
+
+      announcements.forEach(a => {
+        if (a.timestamp) {
+          combined.push({
+            timestamp: Number(a.timestamp),
+            type: "broadcast_sent",
+            description: `رسالة تعميم للمستخدمين: "${(a.text || "").slice(0, 45)}..."`,
+            deviceModel: "لوحة الإدارة",
+            adMode: currentAdMode
+          });
+        }
+      });
+
+      combined.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      const topLogs = combined.slice(0, 40);
+
+      if (topLogs.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--ink-dim); padding:24px;">لا توجد أحداث مسجلة بعد.</td></tr>`;
+        return;
+      }
+
+      const typeLabels = {
+        app_open: "فتح التطبيق",
+        ad_rewarded: "مشاهدة إعلان مكافأة",
+        ad_app_open: "إعلان فتح التطبيق",
+        ad_mode_change: "تغيير وضع الإعلانات",
+        broadcast_sent: "نشر رسالة عامة",
+        device_active: "نشاط جهاز متصل"
+      };
+
+      tbody.innerHTML = topLogs.map(item => {
+        const timeStr = item.timestamp ? new Date(Number(item.timestamp)).toLocaleString("ar-JO") : "-";
+        const label = typeLabels[item.type] || item.type || "حدث نظام";
+        const modeStr = item.adMode === "test" ? "إعلانات تجريبية" : "إعلانات ربحية";
+        return `
+          <tr>
+            <td style="direction:ltr; text-align:right;">${escapeHtml(timeStr)}</td>
+            <td><span class="status-tag online">${escapeHtml(label)}</span></td>
+            <td>${escapeHtml(item.description || "-")}</td>
+            <td><strong>${escapeHtml(item.deviceModel || item.deviceId || "-")}</strong></td>
+            <td><span class="status-tag gold">${modeStr}</span></td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    // ============ BROADCAST MESSAGES MANAGEMENT ============
+    function fillTemplate(text) {
+      document.getElementById("broadcastInput").value = text;
+      document.getElementById("broadcastInput").focus();
+    }
+
+    function renderAnnouncementsList(list) {
+      const container = document.getElementById("announcementsListContainer");
+      if (!list || list.length === 0) {
+        container.innerHTML = `<p style="color:var(--ink-dim); text-align:center; padding:24px;">لا توجد رسائل معممة حالياً. اكتب رسالة أعلاه لإرسالها لجميع المستخدمين.</p>`;
+        return;
+      }
+
+      container.innerHTML = list.map(item => {
+        const dateFormatted = item.timestamp ? new Date(Number(item.timestamp)).toLocaleString("ar-JO") : "";
+        const safeText = escapeHtml(item.text || "");
+        const encodedText = encodeURIComponent(item.text || "");
+        return `
+          <div class="msg-item">
+            <div>
+              <div class="msg-text">${safeText}</div>
+              <div class="msg-meta">معرف الرسالة: #${escapeHtml(String(item.id))} • تاريخ النشر: ${dateFormatted}</div>
+            </div>
+            <div class="msg-actions">
+              <button class="btn-outline" onclick="startBroadcastEdit('${escapeHtml(String(item.id))}', '${encodedText}')">تعديل</button>
+              <button class="btn-danger" onclick="deleteBroadcastMessage('${escapeHtml(String(item.id))}')">حذف</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function startBroadcastEdit(id, encodedText) {
+      editingAnnouncementId = id;
+      document.getElementById("broadcastInput").value = decodeURIComponent(encodedText);
+      document.getElementById("broadcastFormTitle").textContent = "تعديل الرسالة المعممة (#" + id + ")";
+      document.getElementById("broadcastSubmitText").textContent = "حفظ التعديلات وتحديثها لدى الجميع";
+      document.getElementById("cancelEditBtn").style.display = "inline-flex";
+      document.getElementById("broadcastInput").focus();
+    }
+
+    function cancelBroadcastEdit() {
+      editingAnnouncementId = null;
+      document.getElementById("broadcastInput").value = "";
+      document.getElementById("broadcastFormTitle").textContent = "كتابة وإرسال رسالة عامة جديدة";
+      document.getElementById("broadcastSubmitText").textContent = "إرسال وتعميم لجميع المستخدمين الآن";
+      document.getElementById("cancelEditBtn").style.display = "none";
+    }
+
+    async function sendBroadcastMessage() {
+      const text = document.getElementById("broadcastInput").value.trim();
+      if (!text) {
+        showToast("يرجى كتابة نص الرسالة أولاً");
+        return;
+      }
+
+      const now = Date.now();
+      const id = editingAnnouncementId ? String(editingAnnouncementId) : String(now);
+      const payload = { id: id, text: text, timestamp: now };
+
+      try {
+        await fetch(`${RTDB_BASE}.json`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        await fetch(`${RTDB_BASE}/announcements_history/${id}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        if (mqttClient && mqttClient.connected) {
+          mqttClient.publish(TOPIC_ANNOUNCEMENT, JSON.stringify(payload), { qos: 1, retain: true });
+        }
+
+        await logAdminEvent("broadcast_sent", "إرسال رسالة تعميم فورية لجميع المستخدمين");
+
+        cancelBroadcastEdit();
+        showToast("تم إرسال وتعميم الرسالة لجميع مستخدمي التطبيق بنجاح");
+        refreshAllData();
+      } catch (err) {
+        showToast("حدث خطأ أثناء الإرسال، يرجى المحاولة مجدداً");
+      }
+    }
+
+    async function deleteBroadcastMessage(id) {
+      try {
+        await fetch(`${RTDB_BASE}/announcements_history/${id}.json`, { method: "DELETE" });
+        await fetch(`${RTDB_BASE}.json`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: "", text: "", timestamp: 0 })
+        });
+        showToast("تم حذف الرسالة بنجاح");
+        refreshAllData();
+      } catch (_) {}
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    // Initialize on page load & poll every 6 seconds
+    window.addEventListener("DOMContentLoaded", () => {
+      initAuth();
+      setInterval(() => {
+        if (document.getElementById("authOverlay").classList.contains("hidden")) {
+          refreshAllData();
+        }
+      }, 6000);
+    });
+  </script>
+</body>
+</html>

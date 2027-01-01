@@ -46,6 +46,17 @@ media3 = "1.3.1"
 hivemqMqttClient = "1.3.3"
 gson = "2.10.1"
 playServicesAds = "23.6.0"
+playBilling = "8.0.0"
+appodealCore = "4.4.0"
+appodealAdmob = "25.2.0.0"
+appodealBidmachine = "3.7.1.0"
+appodealIab = "1.8.1.1"
+appodealBidon = "0.16.0.0"
+appodealUnityAds = "4.21.0.0"
+appodealVungle = "7.7.9.0"
+appodealDtExchange = "8.5.1.0"
+appodealMobilefuse = "1.12.0.0"
+appodealChartboost = "9.10.2.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -111,6 +122,17 @@ androidx-media3-session = { group = "androidx.media3", name = "media3-session", 
 hivemq-mqtt-client = { group = "com.hivemq", name = "hivemq-mqtt-client", version.ref = "hivemqMqttClient" }
 play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
 play-app-update = { group = "com.google.android.play", name = "app-update-ktx", version = "2.1.0" }
+play-billing = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "playBilling" }
+appodeal-core = { group = "com.appodeal.ads.sdk", name = "core", version.ref = "appodealCore" }
+appodeal-admob = { group = "com.appodeal.ads.sdk.adapters", name = "admob", version.ref = "appodealAdmob" }
+appodeal-bidmachine = { group = "com.appodeal.ads.sdk.adapters", name = "bidmachine", version.ref = "appodealBidmachine" }
+appodeal-iab = { group = "com.appodeal.ads.sdk.adapters", name = "iab", version.ref = "appodealIab" }
+appodeal-bidon = { group = "com.appodeal.ads.sdk.adapters", name = "bidon", version.ref = "appodealBidon" }
+appodeal-unity-ads = { group = "com.appodeal.ads.sdk.adapters", name = "unity_ads", version.ref = "appodealUnityAds" }
+appodeal-vungle = { group = "com.appodeal.ads.sdk.adapters", name = "vungle", version.ref = "appodealVungle" }
+appodeal-dt-exchange = { group = "com.appodeal.ads.sdk.adapters", name = "dt_exchange", version.ref = "appodealDtExchange" }
+appodeal-mobilefuse = { group = "com.appodeal.ads.sdk.adapters", name = "mobilefuse", version.ref = "appodealMobilefuse" }
+appodeal-chartboost = { group = "com.appodeal.ads.sdk.adapters", name = "chartboost", version.ref = "appodealChartboost" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

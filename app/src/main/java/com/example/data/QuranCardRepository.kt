@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.Flow
 class QuranCardRepository(private val quranCardDao: QuranCardDao) {
     val allCards: Flow<List<QuranCard>> = quranCardDao.getAllCards()
 
-    suspend fun insertCard(card: QuranCard) {
+    suspend fun insertCard(card: QuranCard): Long {
         val maxOrder = quranCardDao.getMaxSortOrder() ?: -1
         // If it's a new card (id == 0), assign next sortOrder
         val cardWithOrder = if (card.id == 0) {
@@ -13,11 +13,15 @@ class QuranCardRepository(private val quranCardDao: QuranCardDao) {
         } else {
             card
         }
-        quranCardDao.insertCard(cardWithOrder)
+        return quranCardDao.insertCard(cardWithOrder)
     }
 
     suspend fun updateCard(card: QuranCard) {
         quranCardDao.updateCard(card)
+    }
+
+    suspend fun updateDuration(id: Int, durationMs: Long) {
+        quranCardDao.updateDuration(id, durationMs)
     }
 
     suspend fun deleteCard(card: QuranCard) {
